@@ -2,44 +2,21 @@ syntax = "proto3";
 
 // A pose represents a position and rotation such as the location of a
 // key on a keyboard.
-//
-// Note on controller pins:
-//
-// A key's controller_pin_high and controller_pin_high fields describe
-// it's position in the matrix. Those fields are indexes into a
-// controller's useful IO pins.
-//
 message Pose {
   double x = 1;
   double y = 2;
   double r = 3;
 }
 
-// A pose represents a position such as the location of a mounting
-// hole on a keyboard.
+// A position represents a 2D coordinate in millimeters such as a
+// mounting hole or outline vertex.
 message Position {
   double x = 1;
   double y = 2;
 }
 
-// Keyboard defines the abstract of a computer keyboard, including
-// details about it's physical size, the type, number and position of
-// keys, and the rough topology of the circuitry needed to make it all
-// work.
-//
-// More concretely the goal is to be able to generate all the
-// manufacturing artifacts required to build a keyboard, including:
-//
-// * Switch mounting plates
-// * PCBs populated with the right outline, switches, and mounting
-// * Mounting hole positions
-// * Firmware header files
-//
-// All physical coordinates are defined in milimeters and use a
-// positive-is-up-right orientation.
-//
-// Keymaps are outside the scope of this definition.
-//
+// Keyboard defines the abstract geometry and circuit configuration of a
+// computer keyboard in millimeters (+x right, +y up, +r CCW).
 message Keyboard {
   // The name of the keyboard. This should be url-safe.
   string name = 1;
@@ -57,120 +34,107 @@ message Keyboard {
     // The height of the key relative to the width of a standard key.
     double unit_height = 3;
 
-    // The index of the controller pins this switch and it's diode
+    // The index of the controller pins this switch and its diode
     // should be connected to.
     int32 controller_pin_high = 4;
     int32 controller_pin_low = 5;
 
     message Stabilizer {
-      // The width of the stabilizer in keyboard units. Common values
-      // include 6.25u and 2u.
+      // The width of the stabilizer in keyboard units (e.g. 2.0, 6.25, 7.0).
       double size = 1;
 
       // Orientation of the stabilizer relative to the switch.
       double r = 2;
     }
 
-    // When present, a compatible stabilizer footprint will be added
+    // When present, a compatible stabilizer footprint/cutout will be added
     // to plates and PCBs.
     Stabilizer stabilizer = 6;
 
-    // Orientation of the physical switch relative to the key. This
-    // may be required with long vertical keys.
+    // Orientation of the physical switch relative to the key.
     double switch_r = 7;
-
   }
   repeated Key keys = 2;
 
   // The location of mounting holes on the PCB.
   repeated Position hole_positions = 3;
 
-  // SwitchCompatibility represents the overall switch compatibility
-  // of the keyboard. This should influence both the PCB footprint and
-  // plate cutout style.
   enum SwitchCompatibility {
     SWITCH_UNKNOWN = 0;
-
-    // Compatible with Cherry MX switches and clones. Supports both
-    // plate mounted and PCB-mounted stabilizers.
     SWITCH_CHERRY_MX = 1;
-
-    // Compatible with Alps SKCM series switches and clones.
     SWITCH_ALPS = 2;
-
-    //* Kailh PG1350 (https://deskthority.net/wiki/Kailh_PG1350_series)
     SWITCH_KAILH_PG1350 = 3;
   }
   SwitchCompatibility switch = 4;
 
-  // OutlinePath defines the fundamental shape of the keyboard.
-  //
-  // Specifically this is the outline of the 'key area' of the
-  // keyboard, used most directly to generate the PCB or the plate for
-  // a caseless keyboard. This excludes mounting holes and
-  // PCB-specific details like connector cutouts.
-  //
-  // A case should allow at least this much space for a PCB and a
-  // normal PCB should be at most this size.
+  // Outline of the key area of the keyboard in millimeters.
   repeated Position outline_polygon = 8;
 
-  // The type of microcontroller used on the PCB.
   enum Controller {
     CONTROLLER_UNKNOWN = 0;
 
-    // A "Pro Micro" compatible microcontroller with 18 IO pins.
-    //
-    // When controller_pose is set to the pose of top-row key, the
-    // footprint will be positioned correctly so that the USB port is
-    // accessable from the top of the board and the legs fit around
-    // the switch.
+    // "Pro Micro" compatible daughterboard with 18 IO pins.
     CONTROLLER_PROMICRO = 1;
 
-    // STM32F072 with 35 usable IO pins. This controller uses a USB
-    // Type-C connector positioned by the connector_pose field.
+    // STM32F072 with 33 usable IO pins and external USB Type-C connector.
     CONTROLLER_STM32F072 = 2;
 
-    // ATMEGA32U4-AU with 22 usable IO pins. This controller uses a
-    // USB Type-C connector positioned by the connector_pose field.
+    // ATMEGA32U4-AU with 22 usable IO pins and external USB Type-C connector.
     CONTROLLER_ATMEGA32U4 = 3;
 
-    // ATMEGA328P-AU with 17 usable IO pins. This is a work in
-    // progress and will not currently produce a working schematic.
+    // ATMEGA328P-AU with 17 usable IO pins (WIP).
     CONTROLLER_ATMEGA328 = 4;
 
-    // ATMEGA32U4-AU with 22 usable IO pins. This controller uses a
-    // USB Type-C connector positioned by the connector_pose field.
+    // ATMEGA32U4-AU with integrated 2-port downstream USB 2.0 hub (SL2.1A).
     CONTROLLER_ATMEGA32U4_HUB2 = 5;
+
+    // RP2040 QFN-56 with W25Q128 QSPI flash, 12 MHz crystal, 3.3V LDO, and 30 IO pins.
+    CONTROLLER_RP2040 = 6;
   }
   Controller controller = 6;
 
-  // The location of the microcontroller on the PCB. Depending on the
-  // controller, this may need to be over or between keys.
+  // The location of the microcontroller on the PCB.
   Pose controller_pose = 7;
 
-  // The location of the connector on the PCB.
+  // The location of the primary USB connector on the PCB.
   Pose connector_pose = 9;
 
-  // TODO: move this elsewhere
+  // Diameter of mounting holes in millimeters.
   double hole_diameter = 10002;
 
   // Position of the info text on the PCB.
   Pose info_pose = 10;
 
-  // Identifying text that will appear in an inconspicuous place on artifacts, specifically the PCB.
+  // Identifying text placed on the PCB silkscreen.
   string info_text = 11;
 
   message QmkInfo {
     // Name of the community layout to use.
     string layout = 1;
 
-    // Mapping of positions in the layout parameter list to key indices in the keys field above.
+    // Mapping of positions in the layout parameter list to key indices in keys.
     repeated int32 layout_sequence = 2;
   }
   QmkInfo qmk = 12;
 
-  // A map of textually labeled poses for additional component positions like
-  // extra connectors or LEDs.
-  // TODO: is this a good idea?
+  // Named poses for extra components such as downstream USB hub connectors.
   map<string, Pose> reference_pose = 14;
+
+  // Optional mechanical CAD parameters for build123d plate and 3D case generation.
+  message CaseInfo {
+    enum CaseStyle {
+      CASE_STYLE_DEFAULT = 0;
+      CASE_STYLE_SANDWICH = 1;
+      CASE_STYLE_TRAY = 2;
+    }
+    CaseStyle style = 1;
+    double plate_thickness = 2;
+    double bottom_thickness = 3;
+    double cutout_padding = 4;
+    double wall_margin = 5;
+    double wall_thickness = 6;
+    double inner_clearance_height = 7;
+    double standoff_diameter = 8;
+  }
+  CaseInfo case_info = 15;
 }

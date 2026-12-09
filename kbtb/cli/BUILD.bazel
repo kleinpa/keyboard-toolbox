@@ -1,5 +1,5 @@
+load("@keyboard_toolbox_pip//:requirements.bzl", "requirement")
 load("@rules_python//python:defs.bzl", "py_binary")
-load("@com_github_kleinpa_keyboardtoolbox_py_deps//:requirements.bzl", "requirement")
 
 py_binary(
     name = "to_kicad",
@@ -8,11 +8,10 @@ py_binary(
     ],
     visibility = ["//visibility:public"],
     deps = [
-        requirement("absl-py"),
-        "//kbtb:dxf",
+        "//kbtb:keyboard_lib",
         "//kbtb:keyboard_pcb_lib",
-        "//kbtb:kle",
-        "//kbtb:svg",
+        "//kbtb:kicad",
+        requirement("absl-py"),
     ],
 )
 
@@ -23,9 +22,9 @@ py_binary(
     ],
     visibility = ["//visibility:public"],
     deps = [
-        requirement("absl-py"),
         "//kbtb:keyboard_lib",
         "//kbtb:qmk",
+        requirement("absl-py"),
     ],
 )
 
@@ -36,9 +35,9 @@ py_binary(
     ],
     visibility = ["//visibility:public"],
     deps = [
-        requirement("absl-py"),
         "//kbtb:keyboard_lib",
         "//kbtb:kle",
+        requirement("absl-py"),
     ],
 )
 
@@ -49,22 +48,22 @@ py_binary(
     ],
     visibility = ["//visibility:public"],
     deps = [
-        requirement("absl-py"),
         "//kbtb:keyboard_lib",
         "//kbtb:kle",
+        requirement("absl-py"),
     ],
 )
 
 py_binary(
-    name = "to_dxf",
+    name = "to_cad",
     srcs = [
-        "to_dxf.py",
+        "to_cad.py",
     ],
     visibility = ["//visibility:public"],
     deps = [
-        requirement("absl-py"),
-        "//kbtb:dxf",
+        "//kbtb:cad",
         "//kbtb:keyboard_lib",
+        requirement("absl-py"),
     ],
 )
 
@@ -75,8 +74,8 @@ py_binary(
     ],
     visibility = ["//visibility:public"],
     deps = [
-        requirement("absl-py"),
         "//kbtb:keyboard_lib",
-        "//kbtb:svg",
+        "//kbtb:keymap_svg",
+        requirement("absl-py"),
     ],
 )

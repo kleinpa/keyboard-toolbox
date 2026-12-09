@@ -1,66 +1,92 @@
-"""Generate switch mounting plate designs."""
+"""Generate switch mounting plate 2D Shapely geometries."""
 
 import shapely
+import shapely.affinity
 import shapely.geometry
 import shapely.ops
 
 from kbtb.layout import shapely_round
 
-# Polygon describing the shape of an individual key cutout
-cutout_geom_mx = shapely.geometry.polygon.Polygon([
-    # untested
-    (7, 7),
-    (7, -7),
-    (-7, -7),
-    (-7, 7),
-])
-cutout_geom_mx_alps = shapely.geometry.polygon.Polygon([
-    # from https://github.com/swill/kad/blob/62948e9/key.go
-    # untested
-    (7, -7),
-    (7, -6.4),
-    (7.8, -6.4),
-    (7.8, 6.4),
-    (7, 6.4),
-    (7, 7),
-    (-7, 7),
-    (-7, 6.4),
-    (-7.8, 6.4),
-    (-7.8, -6.4),
-    (-7, -6.4),
-    (-7, -7),
-])
-cutout_geom_mx_wings = shapely.geometry.polygon.Polygon([
-    # adapted from https://github.com/swill/kad/blob/62948e9/key.go
-    (7, -7),
-    (7, -6),
-    (7.8, -6),
-    (7.8, -2.9),
-    (7, -2.9),
-    (7, 2.9),
-    (7.8, 2.9),
-    (7.8, 6),
-    (7, 6),
-    (7, 7),
-    (-7, 7),
-    (-7, 6),
-    (-7.8, 6),
-    (-7.8, 2.9),
-    (-7, 2.9),
-    (-7, -2.9),
-    (-7.8, -2.9),
-    (-7.8, -6),
-    (-7, -6),
-    (-7, -7),
-])
-cutout_geom_alps = shapely.geometry.polygon.Polygon([
-    # adapted from https://github.com/swill/kad/blob/62948e9/key.go
-    # untested
-    (7.8, -6.4),
-    (7.8, 6.4),
-    (-7.8, 6.4),
-    (-7.8, -6.4),
-])
+cutout_geom_mx = shapely.geometry.polygon.Polygon(
+    [
+        (7, 7),
+        (7, -7),
+        (-7, -7),
+        (-7, 7),
+    ]
+)
+cutout_geom_mx_alps = shapely.geometry.polygon.Polygon(
+    [
+        (7, -7),
+        (7, -6.4),
+        (7.8, -6.4),
+        (7.8, 6.4),
+        (7, 6.4),
+        (7, 7),
+        (-7, 7),
+        (-7, 6.4),
+        (-7.8, 6.4),
+        (-7.8, -6.4),
+        (-7, -6.4),
+        (-7, -7),
+    ]
+)
+cutout_geom_mx_wings = shapely.geometry.polygon.Polygon(
+    [
+        (7, -7),
+        (7, -6),
+        (7.8, -6),
+        (7.8, -2.9),
+        (7, -2.9),
+        (7, 2.9),
+        (7.8, 2.9),
+        (7.8, 6),
+        (7, 6),
+        (7, 7),
+        (-7, 7),
+        (-7, 6),
+        (-7.8, 6),
+        (-7.8, 2.9),
+        (-7, 2.9),
+        (-7, -2.9),
+        (-7.8, -2.9),
+        (-7.8, -6),
+        (-7, -6),
+        (-7, -7),
+    ]
+)
+cutout_geom_alps = shapely.geometry.polygon.Polygon(
+    [
+        (7.8, -6.4),
+        (7.8, 6.4),
+        (-7.8, 6.4),
+        (-7.8, -6.4),
+    ]
+)
+
+# Standard Cherry MX stabilizer wire half-spacings in mm by key unit width
+STABILIZER_OFFSETS_MM = {
+    0: None,
+    2.0: 11.938,
+    2.25: 11.938,
+    2.75: 11.938,
+    3.0: 19.05,
+    4.0: 28.575,
+    4.5: 34.671,
+    5.5: 42.8625,
+    6.0: 47.625,
+    6.25: 50.0,
+    6.5: 52.3875,
+    7.0: 57.15,
+    8.0: 66.675,
+}
+
+
+def stabilizer_offset_mm(length: float) -> float | None:
+    eligible = [x for x in STABILIZER_OFFSETS_MM.keys() if x <= length + 1e-6]
+    if not eligible:
+        return None
+    return STABILIZER_OFFSETS_MM[max(eligible)]
 
 
 def generate_hole_shape(center, diameter):
@@ -68,59 +94,42 @@ def generate_hole_shape(center, diameter):
 
 
 def cherry_stabilizer(length):
-    offsets_by_size = {
-        # adapted from https://github.com/swill/kad/blob/62948e9/key.go
-        0: None,
-        2: 11.9,
-        #3: 19.05,
-        #4: 28.575,
-        #4.5: 34.671,
-        #5.5: 42.8625,
-        6: 47,
-        #6.25: 50,
-        #6.5: 52.38,
-        #7: 57.15,
-        #8: 66.675,
-    }
-
-    # find appropriate offset
-    s = offsets_by_size[max(x for x in offsets_by_size.keys() if x <= length)]
+    s = stabilizer_offset_mm(length)
     if not s:
         return None
 
-    stab_path = shapely.geometry.polygon.Polygon([
-        # adapted from https://github.com/swill/kad/blob/62948e9/key.go
-        (s - 3.375, 2.3),
-        (s - 3.375, 5.53),
-        (s + 3.375, 5.53),
-        (s + 3.375, 2.3),
-        (s + 4.2, 2.3),
-        (s + 4.2, -0.5),
-        (s + 3.375, -0.5),
-        (s + 3.375, -6.77),
-        (s + 1.65, -6.77),
-        (s + 1.65, -7.97),
-        (s - 1.65, -7.97),
-        (s - 1.65, -6.77),
-        (s - 3.375, -6.77),
-        (s - 3.375, -2.3),
-        (-s + 3.375, -2.3),
-        (-s + 3.375, -6.77),
-        (-s + 1.65, -6.77),
-        (-s + 1.65, -7.97),
-        (-s - 1.65, -7.97),
-        (-s - 1.65, -6.77),
-        (-s - 3.375, -6.77),
-        (-s - 3.375, -0.5),
-        (-s - 4.2, -0.5),
-        (-s - 4.2, 2.3),
-        (-s - 3.375, 2.3),
-        (-s - 3.375, 5.53),
-        (-s + 3.375, 5.53),
-        (-s + 3.375, 2.3),
-    ])
-
-    return stab_path
+    return shapely.geometry.polygon.Polygon(
+        [
+            (s - 3.375, 2.3),
+            (s - 3.375, 5.53),
+            (s + 3.375, 5.53),
+            (s + 3.375, 2.3),
+            (s + 4.2, 2.3),
+            (s + 4.2, -0.5),
+            (s + 3.375, -0.5),
+            (s + 3.375, -6.77),
+            (s + 1.65, -6.77),
+            (s + 1.65, -7.97),
+            (s - 1.65, -7.97),
+            (s - 1.65, -6.77),
+            (s - 3.375, -6.77),
+            (s - 3.375, -2.3),
+            (-s + 3.375, -2.3),
+            (-s + 3.375, -6.77),
+            (-s + 1.65, -6.77),
+            (-s + 1.65, -7.97),
+            (-s - 1.65, -7.97),
+            (-s - 1.65, -6.77),
+            (-s - 3.375, -6.77),
+            (-s - 3.375, -0.5),
+            (-s - 4.2, -0.5),
+            (-s - 4.2, 2.3),
+            (-s - 3.375, 2.3),
+            (-s - 3.375, 5.53),
+            (-s + 3.375, 5.53),
+            (-s + 3.375, 2.3),
+        ]
+    )
 
 
 def generate_cherry_cutout(key, corner_radius=0.3, resolution=16, shift=0):
@@ -131,32 +140,37 @@ def generate_cherry_cutout(key, corner_radius=0.3, resolution=16, shift=0):
         stab_geom = cherry_stabilizer(key.stabilizer.size)
         if stab_geom:
             shape = shape.union(
-                shapely.affinity.rotate(stab_geom, key.stabilizer.r, (0, 0)))
+                shapely.affinity.rotate(stab_geom, key.stabilizer.r, (0, 0))
+            )
 
     shape = shapely.affinity.rotate(shape, r, (0, 0))
     shape = shapely.affinity.translate(shape, x, y)
 
     return shapely_round(
-        shape, corner_radius, corner_radius, resolution=resolution).buffer(
-            shift, resolution=resolution)
+        shape, corner_radius, corner_radius, resolution=resolution
+    ).buffer(shift, quad_segs=resolution)
 
 
 def generate_plate(kb, padding=0, mounting_holes=False, cutouts=True):
-
+    del padding
     features = []
 
-    # Cutouts in my first waterjet cut Aluminum plate made by SendCutSend were a bit tight, fudging here.
-    cutout_padding = 0.05
+    cutout_padding = (
+        kb.case_info.cutout_padding
+        if kb.HasField("case_info") and kb.case_info.cutout_padding > 0
+        else 0.05
+    )
 
     if cutouts:
         for key in kb.keys:
             features.append(generate_cherry_cutout(key, shift=cutout_padding))
 
-    if mounting_holes:
+    if mounting_holes and kb.hole_diameter > 0:
         for h in kb.hole_positions:
             center = shapely.geometry.Point(h.x, h.y)
             features.append(generate_hole_shape(center, kb.hole_diameter))
-    outline = shapely.geometry.polygon.Polygon(
-        (o.x, o.y) for o in kb.outline_polygon)
-    outline = outline.difference(shapely.ops.unary_union(features))
+
+    outline = shapely.geometry.polygon.Polygon((o.x, o.y) for o in kb.outline_polygon)
+    if features:
+        outline = outline.difference(shapely.ops.unary_union(features))
     return outline

@@ -1,10 +1,18 @@
+load("@keyboard_toolbox_pip//:requirements.bzl", "requirement")
+load("@protobuf//bazel:py_proto_library.bzl", "py_proto_library")
+load("@protobuf//bazel:proto_library.bzl", "proto_library")
 load("@rules_python//python:defs.bzl", "py_library")
-load("@com_github_kleinpa_keyboardtoolbox_py_deps//:requirements.bzl", "requirement")
-load("@com_google_protobuf//:protobuf.bzl", "py_proto_library")
+
+proto_library(
+    name = "keyboard_proto",
+    srcs = ["keyboard.proto"],
+    visibility = ["//visibility:public"],
+)
 
 py_proto_library(
     name = "keyboard_py_proto",
-    srcs = ["keyboard.proto"],
+    visibility = ["//visibility:public"],
+    deps = [":keyboard_proto"],
 )
 
 py_library(
@@ -24,6 +32,19 @@ py_library(
 )
 
 py_library(
+    name = "kicad",
+    srcs = [
+        "kicad.py",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        requirement("bazel-runfiles"),
+        requirement("sexpdata"),
+        requirement("shapely"),
+    ],
+)
+
+py_library(
     name = "keyboard_pcb_lib",
     srcs = [
         "pcb.py",
@@ -38,30 +59,19 @@ py_library(
     deps = [
         ":keyboard_lib",
         ":kicad",
-        "@com_github_kleinpa_kicadbazel//:pcbnew",
     ],
 )
 
 py_library(
-    name = "kicad",
+    name = "cad",
     srcs = [
-        "kicad.py",
+        "cad.py",
     ],
     visibility = ["//visibility:public"],
     deps = [
+        ":keyboard_lib",
+        requirement("build123d"),
         requirement("shapely"),
-        "@com_gitlab_kicad_kicad//:pcbnew",
-    ],
-)
-
-py_library(
-    name = "dxf",
-    srcs = [
-        "dxf.py",
-    ],
-    visibility = ["//visibility:public"],
-    deps = [
-        requirement("ezdxf"),
     ],
 )
 
@@ -71,17 +81,21 @@ py_library(
         "qmk.py",
     ],
     visibility = ["//visibility:public"],
+    deps = [
+        ":keyboard_lib",
+    ],
 )
 
 py_library(
-    name = "svg",
+    name = "keymap_svg",
     srcs = [
-        "svg.py",
+        "keymap_svg.py",
     ],
     visibility = ["//visibility:public"],
     deps = [
         ":keyboard_lib",
-        requirement("shapely"),
+        ":qmk",
+        requirement("keymap-drawer"),
     ],
 )
 

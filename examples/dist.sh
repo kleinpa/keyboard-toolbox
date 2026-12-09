@@ -1,33 +1,29 @@
 #!/bin/bash -ue
 
-targets=()
-files=()
+targets=(
+    "//examples:unisplit42"
+    "//examples:unisplit42_tar"
+    "//examples:60ansi"
+    "//examples:60ansi_tar"
+    "//examples/routed:numpad17"
+    "//examples/routed:numpad17_bom"
+    "//examples/routed:numpad17_cpl"
+)
+files=(
+    "examples/unisplit42.svg"
+    "examples/unisplit42_tar.tar"
+    "examples/60ansi.svg"
+    "examples/60ansi_tar.tar"
+    "examples/routed/numpad17.zip"
+    "examples/routed/numpad17_bom.csv"
+    "examples/routed/numpad17_cpl.csv"
+)
 
-targets+=("//examples:unisplit42")
-files+=("examples/unisplit42.svg")
-
-targets+=("//examples:tkl")
-files+=("examples/tkl.svg")
-
-targets+=("//examples:numpad17")
-files+=("examples/numpad17.svg")
-targets+=("//examples:numpad17_tar")
-files+=("examples/numpad17_tar.tar")
-
-targets+=("//examples:stm32f072_demo")
-files+=("examples/stm32f072_demo.svg")
-
-targets+=("//examples/routed:numpad17")
-files+=("examples/routed/numpad17.zip")
-targets+=("//examples/routed:numpad17_bom")
-files+=("examples/routed/numpad17_bom.csv")
-targets+=("//examples/routed:numpad17_cpl")
-files+=("examples/routed/numpad17_cpl.csv")
-
-bazelisk build ${targets[@]} $@
-rm -rf $(bazelisk info workspace)/dist/*
-for path in "${files[@]}"
-do
-    mkdir -p $(dirname $(bazelisk info workspace)/dist/$path)
-    cp $(bazelisk info bazel-bin)/$path $(bazelisk info workspace)/dist/$path
+bazelisk build "${targets[@]}" "$@"
+ws=$(bazelisk info workspace)
+bin=$(bazelisk info bazel-bin)
+rm -rf "${ws}/dist"
+for path in "${files[@]}"; do
+    mkdir -p "$(dirname "${ws}/dist/${path}")"
+    cp "${bin}/${path}" "${ws}/dist/${path}"
 done

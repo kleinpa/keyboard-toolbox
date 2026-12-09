@@ -1,4 +1,7 @@
 absl-py
-ezdxf
+bazel-runfiles
+build123d
+keymap-drawer
+protobuf
+sexpdata
 shapely
-Flask

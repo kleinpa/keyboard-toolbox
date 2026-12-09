@@ -1,28 +1,30 @@
+package(default_visibility = ["//visibility:public"])
+
+load("@keyboard_toolbox_pip//:requirements.bzl", "requirement")
+load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
 load("@rules_python//python:defs.bzl", "py_binary")
-load("@com_github_kleinpa_keyboardtoolbox_py_deps//:requirements.bzl", "requirement")
 load("//kbtb:defs.bzl", "build_keyboard")
-load("@bazel_tools//tools/build_defs/pkg:pkg.bzl", "pkg_tar")
 
 py_binary(
     name = "build_unisplit42",
     srcs = ["build_unisplit42.py"],
     deps = [
-        requirement("absl-py"),
         "//kbtb:keyboard_lib",
+        requirement("absl-py"),
     ],
 )
 
 genrule(
-    name = "unisplit42_proto",
-    outs = ["unisplit42.pb"],
+    name = "unisplit42_spec",
+    outs = ["unisplit42.spec.json"],
     cmd = "$(execpath :build_unisplit42) $@",
-    exec_tools = [":build_unisplit42"],
+    tools = [":build_unisplit42"],
     visibility = ["//visibility:public"],
 )
 
 build_keyboard(
     name = "unisplit42",
-    src = ":unisplit42_proto",
+    src = ":unisplit42_spec",
 )
 
 pkg_tar(
@@ -31,6 +33,10 @@ pkg_tar(
         "unisplit42.kicad_pcb",
         "unisplit42.svg",
         "unisplit42-info.json",
+        "unisplit42_case.step",
+        "unisplit42_case.stl",
+        "unisplit42_plate_bottom.dxf",
+        "unisplit42_plate_top.dxf",
     ],
 )
 
@@ -38,23 +44,23 @@ py_binary(
     name = "build_60ansi",
     srcs = ["build_60ansi.py"],
     deps = [
-        requirement("absl-py"),
         "//kbtb:keyboard_lib",
         "//kbtb:kle",
+        requirement("absl-py"),
     ],
 )
 
 genrule(
-    name = "60ansi_proto",
-    outs = ["60ansi.pb"],
+    name = "60ansi_spec",
+    outs = ["60ansi.spec.json"],
     cmd = "$(execpath :build_60ansi) $@",
-    exec_tools = [":build_60ansi"],
+    tools = [":build_60ansi"],
     visibility = ["//visibility:public"],
 )
 
 build_keyboard(
     name = "60ansi",
-    src = ":60ansi_proto",
+    src = ":60ansi_spec",
 )
 
 pkg_tar(
@@ -62,6 +68,8 @@ pkg_tar(
     srcs = [
         "60ansi.kicad_pcb",
         "60ansi.svg",
+        "60ansi_case.step",
+        "60ansi_case.stl",
         "60ansi_plate_bottom.dxf",
         "60ansi_plate_bottom.kicad_pcb",
         "60ansi_plate_top.dxf",
