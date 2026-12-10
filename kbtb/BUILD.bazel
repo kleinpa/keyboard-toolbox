@@ -48,8 +48,10 @@ py_library(
     name = "keyboard_pcb_lib",
     srcs = [
         "pcb.py",
+        "route.py",
     ],
     data = [
+        "//kbtb/blocks",
         "//kbtb/kicad_modules",
         "@com_github_ai03_2725_typec//:all",
         "@com_github_keebio_keebio_parts//:all",
@@ -59,6 +61,7 @@ py_library(
     deps = [
         ":keyboard_lib",
         ":kicad",
+        "//kbtb/autorouter",
     ],
 )
 

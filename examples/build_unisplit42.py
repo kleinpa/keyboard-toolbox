@@ -11,6 +11,7 @@ from kbtb.layout import (
     project_to_outline,
     rotate_keys,
 )
+from kbtb.matrix import optimize_matrix_pins
 from kbtb.outline import generate_outline_tight
 
 
@@ -70,14 +71,15 @@ def main():
     )
     kb.controller_pose.CopyFrom(between_pose(kb.keys[17].pose, kb.keys[18].pose))
 
-    row_nets = (0, 5, 6, 7)
-    col_nets = list(reversed((1, 2, 3, 4, 8, 9, 10, 11, 12, 13, 14, 15)))
+    # Logical 4x12 matrix topology, then Stage 0 angular GPIO pin co-optimization around RP2040
     for i, key in enumerate(kb.keys):
-        key.controller_pin_low = row_nets[i // 12]
-        key.controller_pin_high = col_nets[(i % 12) + (3 if i // 12 == 3 else 0)]
+        key.controller_pin_low = i // 12
+        key.controller_pin_high = 4 + (i % 12) + (3 if i // 12 == 3 else 0)
 
     for x, y in outline.coords:
         kb.outline_polygon.add(x=x, y=y)
+
+    optimize_matrix_pins(kb)
 
     kb.info_pose.CopyFrom(
         project_to_outline(

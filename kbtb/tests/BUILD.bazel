@@ -91,6 +91,7 @@ py_test(
         ":all_rp2040_plate_bottom.dxf",
         ":all_rp2040_plate_top.dxf",
         ":all_stm32f072_mx_gerbers",
+        "//examples:unisplit42.spec.json",
         "//examples:unisplit42.svg",
     ],
     deps = [

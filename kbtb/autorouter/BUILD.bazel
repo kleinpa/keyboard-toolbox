@@ -1,0 +1,25 @@
+load("@keyboard_toolbox_pip//:requirements.bzl", "requirement")
+load("@rules_python//python:defs.bzl", "py_library", "py_test")
+
+py_library(
+    name = "autorouter",
+    srcs = [
+        "__init__.py",
+        "ir.py",
+        "router.py",
+        "verify.py",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        requirement("shapely"),
+    ],
+)
+
+py_test(
+    name = "autorouter_test",
+    srcs = ["autorouter_test.py"],
+    deps = [
+        ":autorouter",
+        requirement("shapely"),
+    ],
+)

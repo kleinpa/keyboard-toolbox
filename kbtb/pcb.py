@@ -5,33 +5,53 @@ from math import atan2, cos, degrees, radians, sin
 import shapely.geometry
 
 from kbtb.keyboard_pb2 import Keyboard
+from kbtb.autorouter import make_teardrop_poly
 from kbtb.kicad import (
     Board,
+    PcbBlock,
     PcbCircle,
     PcbComponent,
+    PcbCopperPoly,
     PcbPosition,
     PcbSection,
     PcbText,
 )
+from kbtb.route import route_matrix_trunks
 
 
-def resistor_0603(val: str, pose: PcbPosition, lcsc: str | None = None):
+def resistor_0603(
+    val: str,
+    pose: PcbPosition,
+    lcsc: str | None = None,
+    reference_visible: bool = True,
+    value_visible: bool = True,
+):
     return PcbComponent(
         "com_gitlab_kicad_libraries_kicad_footprints/Resistor_SMD.pretty:R_0603_1608Metric",
         reference_prefix="R",
         pose=pose,
         value=val,
+        reference_visible=reference_visible,
+        value_visible=value_visible,
         pins=["a", "b"],
         lcsc=lcsc,
     )
 
 
-def capacitor_0603(val: str, pose: PcbPosition, lcsc: str | None = None):
+def capacitor_0603(
+    val: str,
+    pose: PcbPosition,
+    lcsc: str | None = None,
+    reference_visible: bool = True,
+    value_visible: bool = True,
+):
     return PcbComponent(
         "com_gitlab_kicad_libraries_kicad_footprints/Capacitor_SMD.pretty:C_0603_1608Metric",
         reference_prefix="C",
         pose=pose,
         value=val,
+        reference_visible=reference_visible,
+        value_visible=value_visible,
         pins=["a", "b"],
         lcsc=lcsc,
     )
@@ -373,6 +393,18 @@ def tactile_switch_tl3342(pose: PcbPosition, value: str = "BOOT"):
     )
 
 
+def solder_jumper_2_open(pose: PcbPosition, value: str = "BOOT"):
+    return PcbComponent(
+        "com_gitlab_kicad_libraries_kicad_footprints/Jumper.pretty:SolderJumper-2_P1.3mm_Open_Pad1.0x1.5mm",
+        "JP",
+        pose=pose,
+        value=value,
+        reference_visible=False,
+        value_visible=False,
+        pins=["a", "b"],
+    )
+
+
 def mx_switch(pose: PcbPosition):
     return PcbComponent(
         "com_github_kleinpa_keyboardtoolbox/kbtb/kicad_modules:SW_Cherry_MX_PCB",
@@ -381,6 +413,7 @@ def mx_switch(pose: PcbPosition):
         value_visible=False,
         reference_visible=False,
         pins=["a", "b"],
+        teardrops=True,
     )
 
 
@@ -594,34 +627,15 @@ def controller_pro_micro(id: str, pose: PcbPosition):
 
 
 def usbc_legacy(id: str, pose: PcbPosition):
-    cmp = PcbSection(
-        id, {"ground", "usb_vbus", "usb_dp", "usb_dn"}, {"cc1", "cc2"}
+    """Mount the standalone editable `kbtb/blocks/usbc_legacy.kicad_pcb` USB-C + ESD block."""
+    public_sigs = {"ground", "usb_vbus", "usb_dp", "usb_dn"}
+    return PcbBlock(
+        id=id,
+        block_path="kbtb/blocks/usbc_legacy.kicad_pcb",
+        pose=pose,
+        public_signals=public_sigs,
+        authored_flip=True,
     )
-
-    cmp = cmp.add(
-        usbc_connector(pose),
-        {
-            "ground": "ground",
-            "vbus": "usb_vbus",
-            "dp": "usb_dp",
-            "dn": "usb_dn",
-            "cc1": "cc1",
-            "cc2": "cc2",
-        },
-    )
-    cmp = cmp.add(
-        resistor_0603("5.1 kΩ", pose.offset(-2.3, 10.5, 90), lcsc="C23186"),
-        {"a": "ground", "b": "cc1"},
-    )
-    cmp = cmp.add(
-        resistor_0603("5.1 kΩ", pose.offset(2.3, 10.5, 90), lcsc="C23186"),
-        {"b": "ground", "a": "cc2"},
-    )
-    cmp = cmp.add(
-        usb_esd_protection(pose.offset(0, 9.6, 90 + 180)),
-        {"ground": "ground", "dp": "usb_dp", "dn": "usb_dn"},
-    )
-    return cmp
 
 
 def controller_stm32(id: str, pose: PcbPosition):
@@ -691,24 +705,27 @@ def controller_stm32(id: str, pose: PcbPosition):
         },
     )
 
+    cu_stm = "B.Cu" if pose.flip else "F.Cu"
     for dx, dy, rot in [(7, 0, 90), (-7, 0, 90), (0, -7, 0), (0, 7, 0)]:
-        cmp = cmp.add(
-            capacitor_0603("0.1 µF", pose.offset(dx, dy, rot), lcsc="C14663"),
-            {"a": "mcu_vcc", "b": "ground"},
-        )
+        cap = capacitor_0603("0.1 µF", pose.offset(dx, dy, rot), lcsc="C14663")
+        cmp = cmp.add(cap, {"a": "mcu_vcc", "b": "ground"})
+        gvia = cap.pose.apply_point(1.9, 0)
+        cmp = cmp.trace("ground", [cap.pad_xy("b"), gvia], width=0.25, layer=cu_stm).via("ground", gvia)
 
-    cmp = cmp.add(
-        voltage_regulator_sot23(pose.offset(y=-10)),
-        {"ground": "ground", "vin": "usb_vbus", "vout": "mcu_vcc"},
-    )
-    cmp = cmp.add(
-        capacitor_0603("1 µF", pose.offset(-3.5, -10, 90), lcsc="C15849"),
-        {"a": "usb_vbus", "b": "ground"},
-    )
-    cmp = cmp.add(
-        capacitor_0603("1 µF", pose.offset(3.5, -10, 90), lcsc="C15849"),
-        {"a": "mcu_vcc", "b": "ground"},
-    )
+    ldo_pose = pose.offset(y=-10)
+    ldo = voltage_regulator_sot23(ldo_pose)._replace(reference_visible=False, value_visible=False)
+    c_in = capacitor_0603("1 µF", pose.offset(3.2, -10.0, 0), lcsc="C15849")
+    c_out = capacitor_0603("1 µF", pose.offset(-3.2, -10.95, 180), lcsc="C15849")
+    cmp = cmp.add(ldo, {"ground": "ground", "vin": "usb_vbus", "vout": "mcu_vcc"})
+    cmp = cmp.add(c_in, {"a": "usb_vbus", "b": "ground"})
+    cmp = cmp.add(c_out, {"a": "mcu_vcc", "b": "ground"})
+    cmp = cmp.trace("usb_vbus", [ldo.pad_xy("vin"), c_in.pad_xy("a")], width=0.3, layer=cu_stm)
+    cmp = cmp.trace("mcu_vcc", [ldo.pad_xy("vout"), c_out.pad_xy("a")], width=0.3, layer=cu_stm)
+    for cap in (c_in, c_out):
+        gvia = cap.pose.apply_point(1.9, 0)
+        cmp = cmp.trace("ground", [cap.pad_xy("b"), gvia], width=0.25, layer=cu_stm).via("ground", gvia)
+    ldo_gvia = (pose.offset(-2.4, -9.05).x, pose.offset(-2.4, -9.05).y)
+    cmp = cmp.trace("ground", [ldo.pad_xy("ground"), ldo_gvia], width=0.25, layer=cu_stm).via("ground", ldo_gvia)
     return cmp
 
 
@@ -773,18 +790,18 @@ def controller_atmega32u4(id: str, pose: PcbPosition):
     )
 
     crystal_pose = pose.offset(0, 13, 90)
-    cmp = cmp.add(
-        crystal_3225("16 MHz", crystal_pose, lcsc="C13738"),
-        {"ground": "ground", "in": "xtal1", "out": "xtal2"},
-    )
-    cmp = cmp.add(
-        capacitor_0603("22 pF", crystal_pose.offset(y=-2.45), lcsc="C1653"),
-        {"a": "xtal1", "b": "ground"},
-    )
-    cmp = cmp.add(
-        capacitor_0603("22 pF", crystal_pose.offset(0, 2.45), lcsc="C1653"),
-        {"a": "xtal2", "b": "ground"},
-    )
+    cu_avr = "B.Cu" if pose.flip else "F.Cu"
+    xtal_avr = crystal_3225("16 MHz", crystal_pose, lcsc="C13738")
+    c_xt1 = capacitor_0603("22 pF", crystal_pose.offset(y=-2.45), lcsc="C1653")
+    c_xt2 = capacitor_0603("22 pF", crystal_pose.offset(0, 2.45, 180), lcsc="C1653")
+    cmp = cmp.add(xtal_avr, {"ground": "ground", "in": "xtal1", "out": "xtal2"})
+    cmp = cmp.add(c_xt1, {"a": "xtal1", "b": "ground"})
+    cmp = cmp.add(c_xt2, {"a": "xtal2", "b": "ground"})
+    cmp = cmp.trace("xtal1", [xtal_avr.pad_xy("in"), c_xt1.pad_xy("a")], width=0.25, layer=cu_avr)
+    cmp = cmp.trace("xtal2", [xtal_avr.pad_xy("out"), c_xt2.pad_xy("a")], width=0.25, layer=cu_avr)
+    for gcap in (c_xt1, c_xt2):
+        gv = gcap.pose.apply_point(1.9, 0)
+        cmp = cmp.trace("ground", [gcap.pad_xy("b"), gv], width=0.25, layer=cu_avr).via("ground", gv)
 
     cmp = cmp.add(
         tagconnect_2030("tc", pose.offset(0, 19, -90)),
@@ -821,170 +838,43 @@ def controller_atmega32u4(id: str, pose: PcbPosition):
 
 
 def controller_rp2040(id: str, pose: PcbPosition):
-    """Minimal RP2040 hardware block following Raspberry Pi's Hardware Design Guide."""
-    matrix = [f"matrix-{i}" for i in range(30)]
-    cmp = PcbSection(
-        id,
-        {"ground", "usb_vbus", "usb_dp", "usb_dn"} | set(matrix),
-        {
-            "iovdd_3v3",
-            "dvdd_1v1",
-            "xin",
-            "xout_raw",
-            "xout_xtal",
-            "usb_dp_mcu",
-            "usb_dm_mcu",
-            "qspi_csn",
-            "qspi_csn_boot",
-            "qspi_sclk",
-            "qspi_sd0",
-            "qspi_sd1",
-            "qspi_sd2",
-            "qspi_sd3",
-            "run",
-            "swclk",
-            "swdio",
-        },
+    """Mount the standalone editable `kbtb/blocks/rp2040.kicad_pcb` RP2040 hardware block."""
+    matrix = {f"matrix-{i}" for i in range(30)}
+    public_sigs = {"ground", "usb_vbus", "usb_dp", "usb_dn"} | matrix
+    return PcbBlock(
+        id=id,
+        block_path="kbtb/blocks/rp2040.kicad_pcb",
+        pose=pose,
+        public_signals=public_sigs,
+        authored_flip=True,
     )
-
-    gp_mapping = {f"gp{i}": f"matrix-{i}" for i in range(30)}
-    cmp = cmp.add(
-        rp2040_qfn56(pose),
-        {
-            "ground": "ground",
-            "iovdd": "iovdd_3v3",
-            "dvdd": "dvdd_1v1",
-            "xin": "xin",
-            "xout_raw": "xout_raw",
-            "usb_dp_mcu": "usb_dp_mcu",
-            "usb_dm_mcu": "usb_dm_mcu",
-            "qspi_csn": "qspi_csn",
-            "qspi_sclk": "qspi_sclk",
-            "qspi_sd0": "qspi_sd0",
-            "qspi_sd1": "qspi_sd1",
-            "qspi_sd2": "qspi_sd2",
-            "qspi_sd3": "qspi_sd3",
-            "run": "run",
-            "swclk": "swclk",
-            "swdio": "swdio",
-            **gp_mapping,
-        },
-    )
-
-    # 27 Ohm USB series termination resistors placed close to USB_DP / USB_DM
-    cmp = cmp.add(
-        resistor_0603("27 Ω", pose.offset(-1.5, -5.8, 90), lcsc="C25190"),
-        {"a": "usb_dm_mcu", "b": "usb_dn"},
-    )
-    cmp = cmp.add(
-        resistor_0603("27 Ω", pose.offset(1.5, -5.8, 90), lcsc="C25190"),
-        {"a": "usb_dp_mcu", "b": "usb_dp"},
-    )
-
-    # W25Q128 QSPI Flash + decoupling + CS pullup + BOOTSEL button
-    flash_pose = pose.offset(0, -12.0, 0)
-    cmp = cmp.add(
-        w25q128_soic8(flash_pose),
-        {
-            "csn": "qspi_csn",
-            "do_io1": "qspi_sd1",
-            "wp_io2": "qspi_sd2",
-            "ground": "ground",
-            "di_io0": "qspi_sd0",
-            "clk": "qspi_sclk",
-            "hold_io3": "qspi_sd3",
-            "vcc": "iovdd_3v3",
-        },
-    )
-    cmp = cmp.add(
-        capacitor_0603("0.1 µF", flash_pose.offset(5.8, 0, 90), lcsc="C14663"),
-        {"a": "iovdd_3v3", "b": "ground"},
-    )
-    cmp = cmp.add(
-        resistor_0603("10 kΩ", flash_pose.offset(-5.8, -1.5, 0), lcsc="C25803"),
-        {"a": "iovdd_3v3", "b": "qspi_csn"},
-    )
-    cmp = cmp.add(
-        resistor_0603("1 kΩ", flash_pose.offset(-5.8, 1.5, 0), lcsc="C11702"),
-        {"a": "qspi_csn", "b": "qspi_csn_boot"},
-    )
-    cmp = cmp.add(
-        tactile_switch_tl3342(flash_pose.offset(0, -6.5, 0), value="BOOTSEL"),
-        {"a": "qspi_csn_boot", "b": "ground"},
-    )
-
-    # 12 MHz Crystal + 1k damping resistor + 15 pF load capacitors
-    xtal_pose = pose.offset(0, 10.5, 0)
-    cmp = cmp.add(
-        resistor_0603("1 kΩ", pose.offset(2.0, 6.8, 90), lcsc="C11702"),
-        {"a": "xout_raw", "b": "xout_xtal"},
-    )
-    cmp = cmp.add(
-        crystal_3225("12 MHz", xtal_pose, lcsc="C9002"),
-        {"ground": "ground", "in": "xin", "out": "xout_xtal"},
-    )
-    cmp = cmp.add(
-        capacitor_0603("15 pF", xtal_pose.offset(-3.5, 0, 90), lcsc="C1644"),
-        {"a": "xin", "b": "ground"},
-    )
-    cmp = cmp.add(
-        capacitor_0603("15 pF", xtal_pose.offset(3.5, 0, 90), lcsc="C1644"),
-        {"a": "xout_xtal", "b": "ground"},
-    )
-
-    # 3.3V LDO regulator + 10 uF bulk input/output capacitors + RUN pullup
-    ldo_pose = pose.offset(9.5, -5.0, 0)
-    cmp = cmp.add(
-        voltage_regulator_sot23(ldo_pose),
-        {"ground": "ground", "vin": "usb_vbus", "vout": "iovdd_3v3"},
-    )
-    cmp = cmp.add(
-        capacitor_0603("10 µF", ldo_pose.offset(0, -3.2, 0), lcsc="C19702"),
-        {"a": "usb_vbus", "b": "ground"},
-    )
-    cmp = cmp.add(
-        capacitor_0603("10 µF", ldo_pose.offset(0, 3.2, 0), lcsc="C19702"),
-        {"a": "iovdd_3v3", "b": "ground"},
-    )
-    cmp = cmp.add(
-        resistor_0603("10 kΩ", pose.offset(9.5, 4.5, 0), lcsc="C25803"),
-        {"a": "iovdd_3v3", "b": "run"},
-    )
-
-    # Core 1.1V DVDD (1 uF + 0.1 uF) and 3.3V IOVDD decoupling around QFN-56 perimeter
-    cmp = cmp.add(
-        capacitor_0603("1 µF", pose.offset(-6.5, -2.5, 0), lcsc="C15849"),
-        {"a": "dvdd_1v1", "b": "ground"},
-    )
-    cmp = cmp.add(
-        capacitor_0603("0.1 µF", pose.offset(-6.5, 0.0, 0), lcsc="C14663"),
-        {"a": "dvdd_1v1", "b": "ground"},
-    )
-    for ox, oy, rot in [
-        (-6.5, 2.5, 0),
-        (-6.5, 5.0, 0),
-        (6.5, 2.5, 0),
-        (6.5, 0.0, 0),
-    ]:
-        cmp = cmp.add(
-            capacitor_0603("0.1 µF", pose.offset(ox, oy, rot), lcsc="C14663"),
-            {"a": "iovdd_3v3", "b": "ground"},
-        )
-
-    return cmp
 
 
 def mx_switch_set(id: str, pose: PcbPosition, key, i):
     del i
     cmp = PcbSection(id, {"a", "b", "switch-to-diode"})
-    cmp = cmp.add(
-        mx_switch(pose.offset(r=key.switch_r)),
-        {"a": "a", "b": "switch-to-diode"},
-    )
-    cmp = cmp.add(
-        diode_sod323("4148", pose.offset(-5, -5.5, 180, flip=True)),
-        {"b": "b", "a": "switch-to-diode"},
-    )
+    sw = mx_switch(pose.offset(r=key.switch_r))
+    diode = diode_sod323("4148", pose.offset(-5, -5.5, 180, flip=True))
+
+    cmp = cmp.add(sw, {"a": "a", "b": "switch-to-diode"})
+    cmp = cmp.add(diode, {"b": "b", "a": "switch-to-diode"})
+
+    # Stage 1 pre-routed switch-to-diode trace on B.Cu: direct straight line (no arbitrary bow)
+    # with a real filled copper teardrop flaring out of the round Cherry MX THT switch pad.
+    diode_layer = "B.Cu" if diode.pose.flip else "F.Cu"
+    sw_p2 = sw.pad_xy(2)
+    d_p1 = diode.pad_xy(1)
+    sw_rot = key.switch_r % 360.0
+    if 135.0 <= sw_rot <= 225.0:
+        wp = pose.offset(0.0, -3.3)
+        cmp = cmp.arc("switch-to-diode", sw_p2, (wp.x, wp.y), d_p1, width=0.45, layer=diode_layer)
+        exit_dir = (wp.x - sw_p2[0], wp.y - sw_p2[1])
+    else:
+        cmp = cmp.trace("switch-to-diode", [sw_p2, d_p1], width=0.45, layer=diode_layer)
+        exit_dir = (d_p1[0] - sw_p2[0], d_p1[1] - sw_p2[1])
+    td_pts = make_teardrop_poly(sw_p2, exit_dir, pad_radius=1.1, trace_width=0.45)
+    if td_pts:
+        cmp = cmp.add(PcbCopperPoly("switch-to-diode", td_pts, layer=diode_layer), {"switch-to-diode": "switch-to-diode"})
 
     if key.HasField("stabilizer") and key.stabilizer.size >= 2.0:
         cmp = cmp.add(
@@ -1116,25 +1006,38 @@ def generate_kicad_pcb_file(kb: Keyboard) -> bytes:
     else:
         raise RuntimeError(f"unknown controller: {kb.controller}")
 
+    fcu_net_pads: dict[str, list[tuple[float, float]]] = {}
+    bcu_net_pads: dict[str, list[tuple[float, float]]] = {}
     if kb.switch == Keyboard.SWITCH_CHERRY_MX:
         for i, key in enumerate(kb.keys):
+            key_pose = scale(key.pose)
+            low_sig = f"matrix-{key.controller_pin_low}"
+            high_sig = f"matrix-{key.controller_pin_high}"
             cmp = cmp.add(
-                mx_switch_set(f"switch-{i}", scale(key.pose), key, i),
+                mx_switch_set(f"switch-{i}", key_pose, key, i),
                 {
-                    "a": f"matrix-{key.controller_pin_low}",
-                    "b": f"matrix-{key.controller_pin_high}",
+                    "a": low_sig,
+                    "b": high_sig,
                 },
             )
+            sw_pad1 = mx_switch(key_pose.offset(r=key.switch_r)).pad_xy(1)
+            diode_pad2 = diode_sod323("4148", key_pose.offset(-5, -5.5, 180, flip=True)).pad_xy(2)
+            fcu_net_pads.setdefault(low_sig, []).append(sw_pad1)
+            bcu_net_pads.setdefault(high_sig, []).append(diode_pad2)
     else:
         raise RuntimeError(f"unknown switch footprint: {kb.switch}")
-
-    components = [cmp]
-    if kb.info_text:
-        components.append(PcbText(scale(kb.info_pose, flip=True), kb.info_text, size=1.3))
 
     holes = [
         PcbCircle(x_scale * h.x + x_offset, y_scale * h.y + y_offset, kb.hole_diameter)
         for h in kb.hole_positions
         if kb.hole_diameter > 0
     ]
+
+    # Stage 2: deterministic any-angle 2-layer matrix trunk routing (F.Cu low / B.Cu high, 0 vias)
+    cmp = route_matrix_trunks(cmp, outline, holes, fcu_net_pads, bcu_net_pads)
+
+    components = [cmp]
+    if kb.info_text:
+        components.append(PcbText(scale(kb.info_pose, flip=True), kb.info_text, size=1.3))
+
     return Board(outline, components, holes).to_bytes()

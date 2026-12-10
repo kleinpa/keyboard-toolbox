@@ -1,4 +1,4 @@
-"""Unit and integration tests for keyboard-toolbox artifacts."""
+"""Unit and integration tests for keyboard-toolbox artifacts, Stage 0 pin solver, and Stage 1 pre-routing."""
 
 import json
 import os
@@ -8,6 +8,7 @@ import zipfile
 import sexpdata
 
 from kbtb.keyboard import load_keyboard
+from kbtb.matrix import _controller_matrix_pad_world_positions, optimize_matrix_pins
 from kbtb.pcb import generate_kicad_pcb_file
 
 
@@ -21,7 +22,7 @@ class KeyboardToolboxArtifactsTest(unittest.TestCase):
             return candidate
         return relpath
 
-    def test_spec_json_and_deterministic_pcb(self):
+    def test_spec_json_and_deterministic_pcb_with_stage1_prerouting(self):
         spec_path = self._rloc("kbtb/tests/all_rp2040.spec.json")
         with open(spec_path, "r", encoding="utf-8") as f:
             raw_json = json.load(f)
@@ -30,7 +31,6 @@ class KeyboardToolboxArtifactsTest(unittest.TestCase):
         kb = load_keyboard(spec_path)
         pcb_bytes_1 = generate_kicad_pcb_file(kb)
         pcb_bytes_2 = generate_kicad_pcb_file(kb)
-        # Byte-for-byte deterministic output across runs
         self.assertEqual(pcb_bytes_1, pcb_bytes_2)
 
         tree = sexpdata.loads(pcb_bytes_1.decode("utf-8"))
@@ -39,6 +39,66 @@ class KeyboardToolboxArtifactsTest(unittest.TestCase):
         self.assertIn('"RP2040"', text)
         self.assertIn('"W25Q128JVS"', text)
         self.assertIn('"LCSC"', text)
+
+        # Verify Stage 1 + Stage 2 pre-routed copper (modern MCU/USB core + vintage matrix & teardrops)
+        tracks = [n for n in tree[1:] if isinstance(n, list) and n and str(n[0]) in ("segment", "arc")]
+        zones = [n for n in tree[1:] if isinstance(n, list) and n and str(n[0]) == "zone"]
+        vias = [n for n in tree[1:] if isinstance(n, list) and n and str(n[0]) == "via"]
+        fcu_tracks = [
+            s for s in tracks
+            if any(isinstance(c, list) and len(c) >= 2 and str(c[0]) == "layer" and str(c[1]) == "F.Cu" for c in s[1:])
+        ]
+        bcu_tracks = [
+            s for s in tracks
+            if any(isinstance(c, list) and len(c) >= 2 and str(c[0]) == "layer" and str(c[1]) == "B.Cu" for c in s[1:])
+        ]
+        self.assertGreaterEqual(len(tracks), 90)
+        self.assertGreaterEqual(len(zones), 20)  # 1 ground pour + real copper teardrops at THT pads
+        self.assertGreaterEqual(len(fcu_tracks), 8)
+        self.assertGreaterEqual(len(bcu_tracks), 80)
+        self.assertGreaterEqual(len(vias), 18)
+
+    def test_stage0_angular_gpio_pin_solver(self):
+        split_spec = self._rloc("examples/unisplit42.spec.json")
+        kb = load_keyboard(split_spec)
+        # Re-run optimize_matrix_pins and verify idempotency + uniqueness
+        pins_1 = optimize_matrix_pins(kb)
+        pins_2 = optimize_matrix_pins(kb)
+        self.assertEqual(pins_1, pins_2)
+        self.assertEqual(len(pins_1["rows"]), 4)
+        self.assertEqual(len(pins_1["cols"]), 12)
+        self.assertEqual(len(set(pins_1["rows"]) & set(pins_1["cols"])), 0)
+
+        # Verify angular solver beats naive sequential assignment 0..15 on fanout distance
+        pad_xy = _controller_matrix_pad_world_positions(kb)
+        x_off = 16.0 - min(p.x for p in kb.outline_polygon)
+        y_off = 16.0 - min(-p.y for p in kb.outline_polygon)
+
+        def total_fanout_dist(row_pins, col_pins):
+            logical_rows = list(dict.fromkeys(k.controller_pin_low for k in kb.keys))
+            logical_cols = list(dict.fromkeys(k.controller_pin_high for k in kb.keys))
+            total = 0.0
+            for r_old, r_new in zip(logical_rows, row_pins):
+                px, py = pad_xy[r_new]
+                d = min(
+                    ((k.pose.x + x_off - px) ** 2 + (-k.pose.y + y_off - py) ** 2) ** 0.5
+                    for k in kb.keys
+                    if k.controller_pin_low == r_old
+                )
+                total += d
+            for c_old, c_new in zip(logical_cols, col_pins):
+                px, py = pad_xy[c_new]
+                d = min(
+                    ((k.pose.x + x_off - px) ** 2 + (-k.pose.y + y_off - py) ** 2) ** 0.5
+                    for k in kb.keys
+                    if k.controller_pin_high == c_old
+                )
+                total += d
+            return total
+
+        opt_dist = total_fanout_dist(pins_1["rows"], pins_1["cols"])
+        naive_dist = total_fanout_dist([0, 1, 2, 3], list(range(4, 16)))
+        self.assertLess(opt_dist, naive_dist)
 
     def test_qmk_info_json_and_keymap_drawer_svg(self):
         qmk_path = self._rloc("kbtb/tests/all_rp2040-info.json")
@@ -54,7 +114,6 @@ class KeyboardToolboxArtifactsTest(unittest.TestCase):
         self.assertIn("<svg", svg)
         self.assertIn("keymap", svg)
 
-        # Verify rotated split layout SVG also renders cleanly
         split_svg_path = self._rloc("examples/unisplit42.svg")
         with open(split_svg_path, "r", encoding="utf-8") as f:
             split_svg = f.read()
@@ -68,7 +127,6 @@ class KeyboardToolboxArtifactsTest(unittest.TestCase):
             top_text = f.read()
         with open(bot_dxf, "r", encoding="utf-8", errors="ignore") as f:
             bot_text = f.read()
-        # build123d emits true ARC / CIRCLE primitives rather than only polylines
         self.assertIn("ARC", top_text)
         self.assertIn("CIRCLE", bot_text)
 

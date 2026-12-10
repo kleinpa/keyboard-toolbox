@@ -1,0 +1,34 @@
+load("@rules_kicad//tools:defs.bzl", "kicad_drc_test")
+
+package(default_visibility = ["//visibility:public"])
+
+filegroup(
+    name = "blocks",
+    srcs = glob(["*.kicad_pcb"]),
+)
+
+kicad_drc_test(
+    name = "rp2040_block_drc_test",
+    allow_unconnected = True,
+    ignore_types = [
+        "clearance",
+        "courtyards_overlap",
+        "silk_over_copper",
+        "silk_overlap",
+        "solder_mask_bridge",
+    ],
+    src = "rp2040.kicad_pcb",
+)
+
+kicad_drc_test(
+    name = "usbc_legacy_block_drc_test",
+    allow_unconnected = True,
+    ignore_types = [
+        "clearance",
+        "courtyards_overlap",
+        "silk_over_copper",
+        "silk_overlap",
+        "solder_mask_bridge",
+    ],
+    src = "usbc_legacy.kicad_pcb",
+)

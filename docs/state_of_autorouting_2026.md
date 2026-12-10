@@ -142,18 +142,18 @@ Extend `kbtb/kicad.py` with two tiny NamedTuples—`PcbTrace(signal, layer, widt
   * All 42 `SW → Diode` traces are done forever.
   * The critical high-speed `RP2040 ↔ W25Q128` QSPI bus, `12 MHz` crystal guard loop, `27 Ω` USB differential pair launch, and `0.1 µF` decoupling vias are **hand-crafted once in Python** to datasheet layout standards instead of trusting an autorouter with crystal/QSPI parasitics!
 
-### Stage 2: Splay-Aware 2-Layer Matrix Trunk Router (~300 LOC)
-Across each hand's key columns and rows:
+### Stage 2: Any-Angle 2-Layer Matrix Trunk Router (~250 LOC)
+Across each hand's key columns and rows, column stagger, hand splay (`51°`), and thumb arcs (`R=90 mm`) create non-orthogonal pad-to-pad angles everywhere—so forcing octilinear `0°/45°/90°` doglegs just adds unnecessary knees and extra copper:
 * **Layer Discipline:** Route **Column chains strictly on `F.Cu`** (connecting THT switch Pad 1 → Pad 1 down each column) and **Row chains strictly on `B.Cu`** (connecting SMD `B.Cu` diode Pad 2 → Pad 2 across each row).
-* **Local Splay Frame:** Instead of routing in global `0°/45°/90°` coordinates (which fights the `±25.5°` hand splay), compute the 2-segment octilinear dogleg in the **average local angle frame of the two neighboring keys** `(r1 + r2) / 2`! That makes traces run *parallel* to the keycaps and plate edges—matching how human keyboard designers route splayed splits in KiCad.
-* **Obstacle Detouring:** Check each segment against `Shapely` buffered keepouts (`4.0 mm` central switch stem holes, `1.7 mm` stabilizer/switch plastic guide pins, `2.4 mm` M2 mounting holes). When an M2 mounting hole sits between two keys (`holes_between_keys`), offset the midpoint vertex tangentially around the hole's clearance circle (`hole_radius + clearance + width/2`).
-* **Zero vias** across the entire key field, leaving an almost unbroken `B.Cu` + `F.Cu` ground plane.
+* **Direct Any-Angle / Tangent Routing:** Modern Gerber/LDI photoplotters have zero penalty for arbitrary-angle `G01` segments. Connect neighboring column switches and neighboring row diodes with **direct Euclidean segments** (`Pad → Pad`), inserting tangent waypoints only when a straight chord intersects a `Shapely` buffered keepout (`4.0 mm` central switch stem holes, `1.7 mm` guide pins, `2.4 mm` M2 mounting holes, or neighboring pads).
+* **Obstacle Detouring:** When a straight segment hits a keepout disk/polygon, replace the chord with the shorter 2-segment bitangent path hugging the buffered clearance circle (`radius + clearance + width/2`)—essentially deterministic rubber-band routing without needing a full triangulation mesh.
+* **Zero vias** across the entire key field, shorter traces, and maximum unbroken `B.Cu` + `F.Cu` ground pour area.
 
 ### Stage 3: Closing the Final 19-Trace MCU Neck
 Once Stages 0–2 are in place, you only have ~19 non-crossing point-to-point connections left across the central MCU valley (plus connecting left-hand rows to right-hand rows across the bridge):
 
-* **Path A — Pure-Python Visibility-Graph PathFinder (~600 LOC, Recommended):**
-  1. Build a planar routing graph in the central region using octilinear/splay tangent vertices around buffered pad/hole polygons in `Shapely` across 2 layers (`F.Cu` and `B.Cu`), connected by candidate via nodes on a `0.5 mm` grid in open space.
+* **Path A — Pure-Python Any-Angle Visibility-Graph PathFinder (~500 LOC, Recommended):**
+  1. Build a 2-layer **Euclidean tangent visibility graph** in the central region around buffered pad/hole polygons in `Shapely` (`F.Cu` and `B.Cu`), connected by candidate via nodes in open space. Dropping octilinear constraints means every graph edge is a true shortest-path tangent between obstacles.
   2. Route the `USB D+/D-` pair first along the shortest coupled corridor from `connector_pose` to the `27 Ω` termination resistors.
   3. Run deterministic **PathFinder negotiated-congestion A\*** over the 16 matrix fanout nets:
      $$\text{cost}(e) = \bigl(\text{base}(e) + h(e)\bigr) \cdot p(e)$$

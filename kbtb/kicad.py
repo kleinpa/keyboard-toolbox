@@ -38,6 +38,26 @@ _FLIP_LAYER_MAP = {
 }
 
 _FOOTPRINT_CACHE: dict[str, list[Any]] = {}
+_FOOTPRINT_PADS_CACHE: dict[str, dict[str, tuple[float, float]]] = {}
+_BLOCK_CACHE: dict[str, list[Any]] = {}
+
+
+def _extract_raw_pad_positions(ref: str) -> dict[str, tuple[float, float]]:
+    """Return mapping of pad_number -> local (x, y) from raw .kicad_mod AST (first occurrence per pad number)."""
+    if ref not in _FOOTPRINT_PADS_CACHE:
+        raw = _load_raw_footprint(ref)
+        pads: dict[str, tuple[float, float]] = {}
+        for item in raw[1:]:
+            if isinstance(item, list) and len(item) >= 2 and _sym_str(item[0]) == "pad":
+                pnum = _sym_str(item[1])
+                if pnum in pads:
+                    continue
+                for child in item[2:]:
+                    if isinstance(child, list) and len(child) >= 3 and _sym_str(child[0]) == "at":
+                        pads[pnum] = (float(_sym_str(child[1])), float(_sym_str(child[2])))
+                        break
+        _FOOTPRINT_PADS_CACHE[ref] = pads
+    return _FOOTPRINT_PADS_CACHE[ref]
 
 
 def det_uuid(key: str) -> str:
@@ -126,6 +146,40 @@ def _load_raw_footprint(ref: str) -> list[Any]:
     return copy.deepcopy(_FOOTPRINT_CACHE[ref])
 
 
+def _resolve_block_file(rel_path: str) -> str:
+    """Resolve a standalone .kicad_pcb block file across Bazel runfiles."""
+    candidates = [
+        rel_path,
+        f"_main/{rel_path}",
+        f"keyboard_toolbox/{rel_path}",
+        f"keyboard_toolbox+/{rel_path}",
+    ]
+    for cand in candidates:
+        if _RUNFILES is not None:
+            resolved = _RUNFILES.Rlocation(cand)
+            if resolved and os.path.exists(resolved):
+                return resolved
+        if os.path.exists(cand):
+            return cand
+
+    runfiles_dir = os.environ.get("RUNFILES_DIR", "")
+    if runfiles_dir and os.path.isdir(runfiles_dir):
+        for entry in ("_main", "keyboard_toolbox", "keyboard_toolbox+"):
+            probe = os.path.join(runfiles_dir, entry, rel_path)
+            if os.path.exists(probe):
+                return probe
+
+    raise FileNotFoundError(f"cannot locate KiCad block file '{rel_path}'")
+
+
+def _load_raw_block(rel_path: str) -> list[Any]:
+    if rel_path not in _BLOCK_CACHE:
+        path = _resolve_block_file(rel_path)
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            _BLOCK_CACHE[rel_path] = sexpdata.loads(f.read())
+    return copy.deepcopy(_BLOCK_CACHE[rel_path])
+
+
 def _upgrade_and_prepare_footprint(
     raw: list[Any],
     lib_nickname: str,
@@ -140,6 +194,7 @@ def _upgrade_and_prepare_footprint(
     pad_nets: dict[str, tuple[int, str]],
     uuid_prefix: str,
     lcsc: str | None = None,
+    teardrops: bool = False,
 ) -> list[Any]:
     """Normalize a KiCad 5/6/7/8+ .kicad_mod AST into a placed KiCad 8+ board footprint."""
     board_angle = _num((-pose.r) % 360.0)
@@ -239,6 +294,21 @@ def _upgrade_and_prepare_footprint(
             if pad_num in pad_nets:
                 net_id, net_name = pad_nets[pad_num]
                 node.append([S("net"), net_id, net_name])
+            if teardrops and len(node) >= 3 and _sym_str(node[2]) == "thru_hole":
+                node[:] = [c for c in node if not (isinstance(c, list) and c and _sym_str(c[0]) == "teardrops")]
+                node.append(
+                    [
+                        S("teardrops"),
+                        [S("best_length_ratio"), 0.5],
+                        [S("max_length"), 1.2],
+                        [S("best_width_ratio"), 0.5],
+                        [S("max_width"), 2],
+                        [S("curved_edges"), S("yes")],
+                        [S("filter_ratio"), 0.9],
+                        [S("enabled"), S("yes")],
+                        [S("allow_two_segments"), S("yes")],
+                    ]
+                )
             _ensure_uuid(node, det_uuid(f"{uuid_prefix}/pad/{pad_num}/{child_idx}"))
         elif tag.startswith("fp_"):
             _ensure_uuid(node, det_uuid(f"{uuid_prefix}/{tag}/{child_idx}"))
@@ -527,11 +597,39 @@ class PcbPosition(NamedTuple):
     flip: bool = False
 
     def offset(self: PcbPosition, x=0, y=0, r=0, flip=False) -> PcbPosition:
+        # When already flipped (on B.Cu), local +Y is mirrored in KiCad footprint space,
+        # whereas PcbPosition.offset composes in board space unless accounted for.
         return PcbPosition(
             self.x + cos(radians(self.r)) * x - sin(radians(self.r)) * y,
             self.y + cos(radians(self.r)) * y + sin(radians(self.r)) * x,
             self.r + r,
             self.flip ^ flip,
+        )
+
+    def apply_point(self: PcbPosition, lx: float, ly: float) -> tuple[float, float]:
+        """Transform a footprint/section-local (lx, ly) point to global board (x, y) mm.
+
+        Matches KiCad's footprint transform:
+          1. If flip=True (B.Cu), negate local Y (ly -> -ly).
+          2. Rotate by board_angle = -self.r (KiCad clockwise degrees in Y-down space,
+             where x' = lx*cos(theta) - ly*sin(theta), y' = lx*sin(theta) + ly*cos(theta)
+             for CCW math or KiCad's standard footprint transform).
+        Wait: let's match KiCad's exact pad world coordinate formula!
+        In KiCad (X right, Y down, footprint angle alpha in degrees CCW, i.e. +90 rotates +X to -Y):
+          world_x = fp_x + pad_x * cos(alpha) + pad_y * sin(alpha)
+          world_y = fp_y - pad_x * sin(alpha) + pad_y * cos(alpha)
+        Since board_angle alpha = -self.r:
+          cos(alpha) = cos(self.r), sin(alpha) = -sin(self.r)
+          world_x = self.x + pad_x * cos(self.r) - pad_y * sin(self.r)
+          world_y = self.y + pad_x * sin(self.r) + pad_y * cos(self.r)
+        And when flip=True, pad_y was negated first (pad_y = -ly)!
+        """
+        py = -ly if self.flip else ly
+        c = cos(radians(self.r))
+        s = sin(radians(self.r))
+        return (
+            self.x + c * lx - s * py,
+            self.y + s * lx + c * py,
         )
 
 
@@ -774,6 +872,160 @@ def polygon_to_kicad_file(geom) -> bytes:
     return Board(shapely.affinity.scale(geom, yfact=-1, origin=(0, 0)), fill_name=None).to_bytes()
 
 
+class PcbTrace(NamedTuple):
+    """Pre-routed copper trace polyline connecting world-space points on a signal net."""
+
+    signal: str
+    points: list[tuple[float, float]]
+    width: float = 0.25
+    layer: str = "B.Cu"
+
+    def build(
+        self,
+        state: BoardState,
+        external_signals: dict[str, str] | None = None,
+        path: tuple[str, ...] = (),
+    ) -> None:
+        signals = external_signals or {}
+        net_name = signals.get(self.signal, self.signal)
+        net_id = state.ensure_net(net_name)
+        prefix = "/".join((*path, "trace", self.signal))
+        for idx in range(len(self.points) - 1):
+            p1 = self.points[idx]
+            p2 = self.points[idx + 1]
+            if abs(p1[0] - p2[0]) < 1e-6 and abs(p1[1] - p2[1]) < 1e-6:
+                continue
+            state.items.append(
+                [
+                    S("segment"),
+                    [S("start"), _num(p1[0]), _num(p1[1])],
+                    [S("end"), _num(p2[0]), _num(p2[1])],
+                    [S("width"), _num(self.width)],
+                    [S("layer"), self.layer],
+                    [S("net"), net_id],
+                    [S("uuid"), det_uuid(f"{prefix}/{idx}/{_num(p1[0])},{_num(p1[1])}")],
+                ]
+            )
+
+
+class PcbArc(NamedTuple):
+    """Pre-routed circular copper arc track (start -> mid -> end) on a signal net."""
+
+    signal: str
+    start: tuple[float, float]
+    mid: tuple[float, float]
+    end: tuple[float, float]
+    width: float = 0.45
+    layer: str = "B.Cu"
+
+    def build(
+        self,
+        state: BoardState,
+        external_signals: dict[str, str] | None = None,
+        path: tuple[str, ...] = (),
+    ) -> None:
+        signals = external_signals or {}
+        net_name = signals.get(self.signal, self.signal)
+        net_id = state.ensure_net(net_name)
+        x1, y1 = self.start
+        xm, ym = self.mid
+        x2, y2 = self.end
+        if abs(x1 - x2) < 1e-6 and abs(y1 - y2) < 1e-6:
+            return
+        # Fall back to straight segment if mid is nearly collinear with start->end
+        cross = abs((xm - x1) * (y2 - y1) - (ym - y1) * (x2 - x1))
+        chord = ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5
+        if chord < 1e-6 or cross / chord < 1e-3:
+            PcbTrace(self.signal, [self.start, self.end], self.width, self.layer).build(
+                state, external_signals, path
+            )
+            return
+        prefix = "/".join((*path, "arc", self.signal))
+        state.items.append(
+            [
+                S("arc"),
+                [S("start"), _num(x1), _num(y1)],
+                [S("mid"), _num(xm), _num(ym)],
+                [S("end"), _num(x2), _num(y2)],
+                [S("width"), _num(self.width)],
+                [S("layer"), self.layer],
+                [S("net"), net_id],
+                [S("uuid"), det_uuid(f"{prefix}/{_num(x1)},{_num(y1)}/{_num(xm)},{_num(ym)}")],
+            ]
+        )
+
+
+class PcbCopperPoly(NamedTuple):
+    """Pre-filled copper polygon zone (e.g. vintage teardrops at THT pads)."""
+
+    signal: str
+    points: list[tuple[float, float]]
+    layer: str = "F.Cu"
+
+    def build(
+        self,
+        state: BoardState,
+        external_signals: dict[str, str] | None = None,
+        path: tuple[str, ...] = (),
+    ) -> None:
+        if len(self.points) < 3:
+            return
+        signals = external_signals or {}
+        net_name = signals.get(self.signal, self.signal)
+        net_id = state.ensure_net(net_name)
+        pts = [[S("xy"), _num(x), _num(y)] for x, y in self.points]
+        p0 = self.points[0]
+        uid = det_uuid("/".join((*path, "teardrop", self.signal, self.layer, f"{_num(p0[0])},{_num(p0[1])}")))
+        state.items.append(
+            [
+                S("zone"),
+                [S("net"), net_id],
+                [S("net_name"), net_name],
+                [S("layer"), self.layer],
+                [S("uuid"), uid],
+                [S("hatch"), S("none"), 0.5],
+                [S("priority"), 2],
+                [S("connect_pads"), S("yes"), [S("clearance"), 0.2]],
+                [S("min_thickness"), 0.1],
+                [S("filled_areas_thickness"), S("no")],
+                [S("fill"), S("yes"), [S("thermal_gap"), 0.25], [S("thermal_bridge_width"), 0.25]],
+                [S("polygon"), [S("pts"), *pts]],
+                [S("filled_polygon"), [S("layer"), self.layer], [S("pts"), *pts]],
+            ]
+        )
+
+
+class PcbVia(NamedTuple):
+    """Pre-routed through-hole copper via (e.g. ground zone tie or layer transition)."""
+
+    signal: str
+    point: tuple[float, float]
+    size: float = 0.6
+    drill: float = 0.3
+
+    def build(
+        self,
+        state: BoardState,
+        external_signals: dict[str, str] | None = None,
+        path: tuple[str, ...] = (),
+    ) -> None:
+        signals = external_signals or {}
+        net_name = signals.get(self.signal, self.signal)
+        net_id = state.ensure_net(net_name)
+        px, py = self.point
+        state.items.append(
+            [
+                S("via"),
+                [S("at"), _num(px), _num(py)],
+                [S("size"), _num(self.size)],
+                [S("drill"), _num(self.drill)],
+                [S("layers"), "F.Cu", "B.Cu"],
+                [S("net"), net_id],
+                [S("uuid"), det_uuid("/".join((*path, "via", self.signal, f"{_num(px)},{_num(py)}")))],
+            ]
+        )
+
+
 class PcbComponent(NamedTuple):
     ref: str
     reference_prefix: str
@@ -786,6 +1038,25 @@ class PcbComponent(NamedTuple):
     pins: list[str] = []
     pad_names: list[str] | None = None
     lcsc: str | None = None
+    teardrops: bool = False
+
+    def pad_xy(self, pad_or_pin: int | str) -> tuple[float, float]:
+        """Return exact board-space (x, y) mm of a pad by pad number ('1') or unique pin name ('xin')."""
+        pads = _extract_raw_pad_positions(self.ref)
+        key = str(pad_or_pin)
+        if key in pads:
+            lx, ly = pads[key]
+            return self.pose.apply_point(lx, ly)
+        pad_numbers = (
+            self.pad_names
+            if self.pad_names is not None
+            else [str(i) for i in range(1, len(self.pins) + 1)]
+        )
+        matches = [str(pnum) for pnum, pname in zip(pad_numbers, self.pins) if pname == key]
+        if len(matches) == 1 and matches[0] in pads:
+            lx, ly = pads[matches[0]]
+            return self.pose.apply_point(lx, ly)
+        raise KeyError(f"pad or unique pin '{pad_or_pin}' not found on {self.ref}")
 
     def build(
         self,
@@ -830,8 +1101,193 @@ class PcbComponent(NamedTuple):
             pad_nets=pad_nets,
             uuid_prefix=uuid_prefix,
             lcsc=self.lcsc,
+            teardrops=self.teardrops,
         )
         state.items.append(fp_sexpr)
+
+
+class PcbBlock(NamedTuple):
+    """Mount a standalone, independently editable `.kicad_pcb` subcircuit block at `pose`.
+
+    The `.kicad_pcb` block is authored around local origin `(0, 0)` with public nets named
+    directly (e.g. `ground`, `usb_vbus`, `usb_dp`, `usb_dn`, `matrix-0`..`matrix-29`).
+    Board-level `Edge.Cuts` and preview ground pour zones inside the block file are ignored
+    when mounting; all footprints, traces, arcs, vias, and local copper zones are rigidly
+    transformed to `pose` with fresh unique designators and deterministic UUIDs.
+    """
+
+    id: str
+    block_path: str
+    pose: PcbPosition
+    public_signals: set[str] = set()
+    authored_flip: bool = True
+
+    def build(
+        self,
+        state: BoardState,
+        external_signals: dict[str, str] | None = None,
+        path: tuple[str, ...] = (),
+    ) -> None:
+        raw = _load_raw_block(self.block_path)
+        ext = external_signals or {}
+        delta_flip = self.pose.flip ^ self.authored_flip
+        c = cos(radians(self.pose.r))
+        s = sin(radians(self.pose.r))
+        rot_delta = _num((-self.pose.r) % 360.0)
+
+        def xform_xy(x: float, y: float) -> tuple[float | int, float | int]:
+            py = -y if delta_flip else y
+            return (_num(self.pose.x + c * x - s * py), _num(self.pose.y + s * x + c * py))
+
+        # Parse block net table -> map to parent BoardState net IDs
+        block_net_names: dict[int, str] = {0: ""}
+        for item in raw[1:]:
+            if isinstance(item, list) and len(item) >= 3 and _sym_str(item[0]) == "net":
+                block_net_names[int(_sym_str(item[1]))] = str(item[2])
+
+        net_remap: dict[int, tuple[int, str]] = {0: (0, "")}
+        for old_id, old_name in sorted(block_net_names.items()):
+            if old_id == 0 or not old_name:
+                continue
+            if old_name in self.public_signals:
+                target_name = ext.get(old_name, "/".join((*path, self.id, old_name)))
+            else:
+                target_name = "/".join((*path, self.id, old_name))
+            net_remap[old_id] = (state.ensure_net(target_name), target_name)
+
+        prefix_path = "/".join((*path, self.id))
+        item_idx = 0
+
+        for item in raw[1:]:
+            if not (isinstance(item, list) and item):
+                continue
+            tag = _sym_str(item[0])
+
+            if tag == "footprint":
+                item_idx += 1
+                node = copy.deepcopy(item)
+                # Extract alphabetic reference prefix to allocate a fresh unique designator
+                old_ref = "U1"
+                for ch in node[2:]:
+                    if isinstance(ch, list) and len(ch) >= 3 and _sym_str(ch[0]) == "property" and _sym_str(ch[1]) == "Reference":
+                        old_ref = str(ch[2])
+                        break
+                ref_prefix = "".join(ch for ch in old_ref if ch.isalpha()) or "U"
+                new_ref = state.alloc_reference(ref_prefix)
+                fp_uuid_prefix = f"{prefix_path}/{new_ref}"
+
+                child_idx = 0
+                for ch in node[2:]:
+                    if not (isinstance(ch, list) and ch):
+                        continue
+                    ctag = _sym_str(ch[0])
+                    if ctag == "layer" and len(ch) >= 2:
+                        if delta_flip:
+                            ch[1] = _flip_layer_name(_sym_str(ch[1]))
+                    elif ctag == "at" and len(ch) >= 3:
+                        fx, fy = float(_sym_str(ch[1])), float(_sym_str(ch[2]))
+                        frot = float(_sym_str(ch[3])) if len(ch) >= 4 else 0.0
+                        if delta_flip:
+                            frot = (-frot) % 360.0
+                        nx, ny = xform_xy(fx, fy)
+                        ch[:] = [S("at"), nx, ny, _num((frot + float(rot_delta)) % 360.0)]
+                    elif ctag == "uuid":
+                        ch[1] = det_uuid(f"{fp_uuid_prefix}/fp")
+                    else:
+                        child_idx += 1
+                        if delta_flip:
+                            _flip_child_node_in_place(ch)
+                        if float(rot_delta) != 0.0:
+                            _rotate_pad_or_text_angle(ch, rot_delta, False)
+                        if ctag == "property" and len(ch) >= 3:
+                            pname = _sym_str(ch[1])
+                            if pname == "Reference":
+                                ch[2] = new_ref
+                            _ensure_uuid(ch, det_uuid(f"{fp_uuid_prefix}/prop/{pname}"))
+                        elif ctag == "pad" and len(ch) >= 2:
+                            pnum = _sym_str(ch[1])
+                            for sub in ch[2:]:
+                                if isinstance(sub, list) and len(sub) >= 2 and _sym_str(sub[0]) == "net":
+                                    old_nid = int(_sym_str(sub[1]))
+                                    new_nid, new_nname = net_remap.get(old_nid, (0, ""))
+                                    sub[:] = [S("net"), new_nid, new_nname]
+                            _ensure_uuid(ch, det_uuid(f"{fp_uuid_prefix}/pad/{pnum}/{child_idx}"))
+                        elif ctag.startswith("fp_"):
+                            _ensure_uuid(ch, det_uuid(f"{fp_uuid_prefix}/{ctag}/{child_idx}"))
+
+                _ensure_uuid(node, det_uuid(f"{fp_uuid_prefix}/fp"))
+                state.items.append(node)
+
+            elif tag in ("segment", "arc"):
+                item_idx += 1
+                node = copy.deepcopy(item)
+                for ch in node[1:]:
+                    if not (isinstance(ch, list) and ch):
+                        continue
+                    ctag = _sym_str(ch[0])
+                    if ctag in ("start", "mid", "end") and len(ch) >= 3:
+                        nx, ny = xform_xy(float(_sym_str(ch[1])), float(_sym_str(ch[2])))
+                        ch[1], ch[2] = nx, ny
+                    elif ctag == "layer" and len(ch) >= 2 and delta_flip:
+                        ch[1] = _flip_layer_name(_sym_str(ch[1]))
+                    elif ctag == "net" and len(ch) >= 2:
+                        new_nid, _ = net_remap.get(int(_sym_str(ch[1])), (0, ""))
+                        ch[1] = new_nid
+                _ensure_uuid(node, det_uuid(f"{prefix_path}/{tag}/{item_idx}"))
+                state.items.append(node)
+
+            elif tag == "via":
+                item_idx += 1
+                node = copy.deepcopy(item)
+                for ch in node[1:]:
+                    if not (isinstance(ch, list) and ch):
+                        continue
+                    ctag = _sym_str(ch[0])
+                    if ctag == "at" and len(ch) >= 3:
+                        nx, ny = xform_xy(float(_sym_str(ch[1])), float(_sym_str(ch[2])))
+                        ch[1], ch[2] = nx, ny
+                    elif ctag == "net" and len(ch) >= 2:
+                        new_nid, _ = net_remap.get(int(_sym_str(ch[1])), (0, ""))
+                        ch[1] = new_nid
+                _ensure_uuid(node, det_uuid(f"{prefix_path}/via/{item_idx}"))
+                state.items.append(node)
+
+            elif tag == "zone":
+                # Skip the block's preview ground pour zone (priority 0 / dual-layer ground)
+                is_preview_pour = False
+                for ch in item[1:]:
+                    if isinstance(ch, list) and ch and _sym_str(ch[0]) == "layers" and len(ch) >= 3:
+                        is_preview_pour = True
+                        break
+                if is_preview_pour:
+                    continue
+                item_idx += 1
+                node = copy.deepcopy(item)
+                new_nid, new_nname = (0, "")
+                for ch in node[1:]:
+                    if isinstance(ch, list) and len(ch) >= 2 and _sym_str(ch[0]) == "net":
+                        new_nid, new_nname = net_remap.get(int(_sym_str(ch[1])), (0, ""))
+                        ch[1] = new_nid
+                for ch in node[1:]:
+                    if not (isinstance(ch, list) and ch):
+                        continue
+                    ctag = _sym_str(ch[0])
+                    if ctag == "net_name" and len(ch) >= 2:
+                        ch[1] = new_nname
+                    elif ctag == "layer" and len(ch) >= 2 and delta_flip:
+                        ch[1] = _flip_layer_name(_sym_str(ch[1]))
+                    elif ctag in ("polygon", "filled_polygon"):
+                        for sub in ch[1:]:
+                            if isinstance(sub, list) and sub:
+                                if _sym_str(sub[0]) == "layer" and len(sub) >= 2 and delta_flip:
+                                    sub[1] = _flip_layer_name(_sym_str(sub[1]))
+                                elif _sym_str(sub[0]) == "pts":
+                                    for pt in sub[1:]:
+                                        if isinstance(pt, list) and len(pt) >= 3 and _sym_str(pt[0]) == "xy":
+                                            nx, ny = xform_xy(float(_sym_str(pt[1])), float(_sym_str(pt[2])))
+                                            pt[1], pt[2] = nx, ny
+                _ensure_uuid(node, det_uuid(f"{prefix_path}/zone/{item_idx}"))
+                state.items.append(node)
 
 
 class PcbSection(NamedTuple):
@@ -843,8 +1299,48 @@ class PcbSection(NamedTuple):
     components: list[tuple[Any, dict[str, str]]] = []
 
     def add(self, component: Any, signal_mapping: dict[str, str] | None = None) -> PcbSection:
+        if signal_mapping is None and isinstance(component, (PcbTrace, PcbArc, PcbCopperPoly, PcbVia)):
+            signal_mapping = {component.signal: component.signal}
         return self._replace(
             components=self.components + [(component, dict(signal_mapping or {}))]
+        )
+
+    def trace(
+        self,
+        signal: str,
+        points: list[tuple[float, float]],
+        width: float = 0.25,
+        layer: str = "B.Cu",
+    ) -> PcbSection:
+        return self.add(
+            PcbTrace(signal=signal, points=points, width=width, layer=layer),
+            {signal: signal},
+        )
+
+    def arc(
+        self,
+        signal: str,
+        start: tuple[float, float],
+        mid: tuple[float, float],
+        end: tuple[float, float],
+        width: float = 0.45,
+        layer: str = "B.Cu",
+    ) -> PcbSection:
+        return self.add(
+            PcbArc(signal=signal, start=start, mid=mid, end=end, width=width, layer=layer),
+            {signal: signal},
+        )
+
+    def via(
+        self,
+        signal: str,
+        point: tuple[float, float],
+        size: float = 0.6,
+        drill: float = 0.3,
+    ) -> PcbSection:
+        return self.add(
+            PcbVia(signal=signal, point=point, size=size, drill=drill),
+            {signal: signal},
         )
 
     def build(
