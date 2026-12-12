@@ -9,14 +9,6 @@ filegroup(
 
 kicad_drc_test(
     name = "rp2040_block_drc_test",
-    allow_unconnected = True,
-    ignore_types = [
-        "clearance",
-        "courtyards_overlap",
-        "silk_over_copper",
-        "silk_overlap",
-        "solder_mask_bridge",
-    ],
     src = "rp2040.kicad_pcb",
 )
 

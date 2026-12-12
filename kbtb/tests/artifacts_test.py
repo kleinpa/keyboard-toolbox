@@ -37,7 +37,7 @@ class KeyboardToolboxArtifactsTest(unittest.TestCase):
         self.assertEqual(tree[0].value(), "kicad_pcb")
         text = pcb_bytes_1.decode("utf-8")
         self.assertIn('"RP2040"', text)
-        self.assertIn('"W25Q128JVS"', text)
+        self.assertIn('"W25Q16JVUXIQ"', text)
         self.assertIn('"LCSC"', text)
 
         # Verify Stage 1 + Stage 2 pre-routed copper (modern MCU/USB core + vintage matrix & teardrops)
@@ -56,7 +56,7 @@ class KeyboardToolboxArtifactsTest(unittest.TestCase):
         self.assertGreaterEqual(len(zones), 20)  # 1 ground pour + real copper teardrops at THT pads
         self.assertGreaterEqual(len(fcu_tracks), 8)
         self.assertGreaterEqual(len(bcu_tracks), 80)
-        self.assertGreaterEqual(len(vias), 18)
+        self.assertGreaterEqual(len(vias), 12)  # RP2040 block: 4 EP + 2 DVDD hop + ground stitching
 
     def test_stage0_angular_gpio_pin_solver(self):
         split_spec = self._rloc("examples/unisplit42.spec.json")
