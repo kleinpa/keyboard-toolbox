@@ -191,7 +191,7 @@ def _upgrade_and_prepare_footprint(
     value_visible: bool,
     keep_upright: bool,
     clear_top: bool,
-    pad_nets: dict[str, tuple[int, str]],
+    pad_nets: dict[str, str],
     uuid_prefix: str,
     lcsc: str | None = None,
     teardrops: bool = False,
@@ -292,8 +292,7 @@ def _upgrade_and_prepare_footprint(
             # Remove any existing net before setting
             node[:] = [c for c in node if not (isinstance(c, list) and c and _sym_str(c[0]) == "net")]
             if pad_num in pad_nets:
-                net_id, net_name = pad_nets[pad_num]
-                node.append([S("net"), net_id, net_name])
+                node.append([S("net"), pad_nets[pad_num]])
             if teardrops and len(node) >= 3 and _sym_str(node[2]) == "thru_hole":
                 node[:] = [c for c in node if not (isinstance(c, list) and c and _sym_str(c[0]) == "teardrops")]
                 node.append(
@@ -637,14 +636,15 @@ class BoardState:
     """Mutable builder state while serializing a Board into a KiCad S-expression."""
 
     def __init__(self) -> None:
-        self.nets: dict[str, int] = {"": 0}
+        self.nets: dict[str, None] = {}  # insertion-ordered set of net names
         self.items: list[Any] = []
         self.used_references: set[str] = set()
 
-    def ensure_net(self, name: str) -> int:
-        if name not in self.nets:
-            self.nets[name] = len(self.nets)
-        return self.nets[name]
+    def ensure_net(self, name: str) -> str:
+        """Register a net and return how it is referenced in the file: by name (KiCad 10+)."""
+        if name:
+            self.nets.setdefault(name, None)
+        return name
 
     def alloc_reference(self, prefix: str) -> str:
         idx = 1
@@ -673,14 +673,13 @@ class Board(NamedTuple):
 
         signals: dict[str, str] = {}
         if self.fill_name:
-            net_id = state.ensure_net(self.fill_name)
+            net = state.ensure_net(self.fill_name)
             signals[self.fill_name] = self.fill_name
             poly_geom = shapely.geometry.polygon.Polygon(self.outline)
             pts = [[S("xy"), _num(x), _num(y)] for x, y in list(poly_geom.exterior.coords)[:-1]]
             zone = [
                 S("zone"),
-                [S("net"), net_id],
-                [S("net_name"), self.fill_name],
+                [S("net"), net],
                 [S("layers"), "F.Cu", "B.Cu"],
                 [S("uuid"), det_uuid("board/zone/ground")],
                 [S("hatch"), S("edge"), 0.5],
@@ -704,7 +703,7 @@ class Board(NamedTuple):
 
         header: list[Any] = [
             S("kicad_pcb"),
-            [S("version"), 20240108],
+            [S("version"), 20260206],
             [S("generator"), "keyboard_toolbox"],
             [S("generator_version"), "2.0"],
             [
@@ -715,26 +714,27 @@ class Board(NamedTuple):
             [S("paper"), "A4"],
             [
                 S("layers"),
+                # KiCad 9+ layer ids
                 [0, "F.Cu", S("signal")],
-                [31, "B.Cu", S("signal")],
-                [32, "B.Adhes", S("user"), "B.Adhesive"],
-                [33, "F.Adhes", S("user"), "F.Adhesive"],
-                [34, "B.Paste", S("user")],
-                [35, "F.Paste", S("user")],
-                [36, "B.SilkS", S("user"), "B.Silkscreen"],
-                [37, "F.SilkS", S("user"), "F.Silkscreen"],
-                [38, "B.Mask", S("user")],
-                [39, "F.Mask", S("user")],
-                [40, "Dwgs.User", S("user"), "User.Drawings"],
-                [41, "Cmts.User", S("user"), "User.Comments"],
-                [42, "Eco1.User", S("user"), "User.Eco1"],
-                [43, "Eco2.User", S("user"), "User.Eco2"],
-                [44, "Edge.Cuts", S("user")],
-                [45, "Margin", S("user")],
-                [46, "B.CrtYd", S("user"), "B.Courtyard"],
-                [47, "F.CrtYd", S("user"), "F.Courtyard"],
-                [48, "B.Fab", S("user")],
-                [49, "F.Fab", S("user")],
+                [2, "B.Cu", S("signal")],
+                [9, "F.Adhes", S("user"), "F.Adhesive"],
+                [11, "B.Adhes", S("user"), "B.Adhesive"],
+                [13, "F.Paste", S("user")],
+                [15, "B.Paste", S("user")],
+                [5, "F.SilkS", S("user"), "F.Silkscreen"],
+                [7, "B.SilkS", S("user"), "B.Silkscreen"],
+                [1, "F.Mask", S("user")],
+                [3, "B.Mask", S("user")],
+                [17, "Dwgs.User", S("user"), "User.Drawings"],
+                [19, "Cmts.User", S("user"), "User.Comments"],
+                [21, "Eco1.User", S("user"), "User.Eco1"],
+                [23, "Eco2.User", S("user"), "User.Eco2"],
+                [25, "Edge.Cuts", S("user")],
+                [27, "Margin", S("user")],
+                [31, "F.CrtYd", S("user"), "F.Courtyard"],
+                [29, "B.CrtYd", S("user"), "B.Courtyard"],
+                [35, "F.Fab", S("user")],
+                [33, "B.Fab", S("user")],
             ],
             [
                 S("setup"),
@@ -743,12 +743,7 @@ class Board(NamedTuple):
             ],
         ]
 
-        net_nodes = [
-            [S("net"), net_id, net_name]
-            for net_name, net_id in sorted(state.nets.items(), key=lambda kv: kv[1])
-        ]
-
-        return [*header, *net_nodes, *state.items]
+        return [*header, *state.items]
 
     def to_text(self) -> str:
         tree = self.build_sexpr()
@@ -888,7 +883,7 @@ class PcbTrace(NamedTuple):
     ) -> None:
         signals = external_signals or {}
         net_name = signals.get(self.signal, self.signal)
-        net_id = state.ensure_net(net_name)
+        net = state.ensure_net(net_name)
         prefix = "/".join((*path, "trace", self.signal))
         for idx in range(len(self.points) - 1):
             p1 = self.points[idx]
@@ -902,7 +897,7 @@ class PcbTrace(NamedTuple):
                     [S("end"), _num(p2[0]), _num(p2[1])],
                     [S("width"), _num(self.width)],
                     [S("layer"), self.layer],
-                    [S("net"), net_id],
+                    [S("net"), net],
                     [S("uuid"), det_uuid(f"{prefix}/{idx}/{_num(p1[0])},{_num(p1[1])}")],
                 ]
             )
@@ -926,7 +921,7 @@ class PcbArc(NamedTuple):
     ) -> None:
         signals = external_signals or {}
         net_name = signals.get(self.signal, self.signal)
-        net_id = state.ensure_net(net_name)
+        net = state.ensure_net(net_name)
         x1, y1 = self.start
         xm, ym = self.mid
         x2, y2 = self.end
@@ -949,7 +944,7 @@ class PcbArc(NamedTuple):
                 [S("end"), _num(x2), _num(y2)],
                 [S("width"), _num(self.width)],
                 [S("layer"), self.layer],
-                [S("net"), net_id],
+                [S("net"), net],
                 [S("uuid"), det_uuid(f"{prefix}/{_num(x1)},{_num(y1)}/{_num(xm)},{_num(ym)}")],
             ]
         )
@@ -972,15 +967,14 @@ class PcbCopperPoly(NamedTuple):
             return
         signals = external_signals or {}
         net_name = signals.get(self.signal, self.signal)
-        net_id = state.ensure_net(net_name)
+        net = state.ensure_net(net_name)
         pts = [[S("xy"), _num(x), _num(y)] for x, y in self.points]
         p0 = self.points[0]
         uid = det_uuid("/".join((*path, "teardrop", self.signal, self.layer, f"{_num(p0[0])},{_num(p0[1])}")))
         state.items.append(
             [
                 S("zone"),
-                [S("net"), net_id],
-                [S("net_name"), net_name],
+                [S("net"), net],
                 [S("layer"), self.layer],
                 [S("uuid"), uid],
                 [S("hatch"), S("none"), 0.5],
@@ -1011,7 +1005,7 @@ class PcbVia(NamedTuple):
     ) -> None:
         signals = external_signals or {}
         net_name = signals.get(self.signal, self.signal)
-        net_id = state.ensure_net(net_name)
+        net = state.ensure_net(net_name)
         px, py = self.point
         state.items.append(
             [
@@ -1020,7 +1014,7 @@ class PcbVia(NamedTuple):
                 [S("size"), _num(self.size)],
                 [S("drill"), _num(self.drill)],
                 [S("layers"), "F.Cu", "B.Cu"],
-                [S("net"), net_id],
+                [S("net"), net],
                 [S("uuid"), det_uuid("/".join((*path, "via", self.signal, f"{_num(px)},{_num(py)}")))],
             ]
         )
@@ -1074,7 +1068,7 @@ class PcbComponent(NamedTuple):
         lib_nickname = os.path.basename(library).replace(".pretty", "")
         designator = state.alloc_reference(self.reference_prefix)
 
-        pad_nets: dict[str, tuple[int, str]] = {}
+        pad_nets: dict[str, str] = {}
         pad_numbers = (
             self.pad_names
             if self.pad_names is not None
@@ -1083,8 +1077,8 @@ class PcbComponent(NamedTuple):
         for pad_num, pin_name in zip(pad_numbers, self.pins):
             if pin_name in signals:
                 net_name = signals[pin_name]
-                net_id = state.ensure_net(net_name)
-                pad_nets[str(pad_num)] = (net_id, net_name)
+                if net_name:
+                    pad_nets[str(pad_num)] = state.ensure_net(net_name)
 
         uuid_prefix = "/".join((*path, designator))
         fp_sexpr = _upgrade_and_prepare_footprint(
@@ -1145,15 +1139,28 @@ class PcbBlock(NamedTuple):
             if isinstance(item, list) and len(item) >= 3 and _sym_str(item[0]) == "net":
                 block_net_names[int(_sym_str(item[1]))] = str(item[2])
 
-        net_remap: dict[int, tuple[int, str]] = {0: (0, "")}
+        name_remap: dict[str, str] = {"": ""}
+
+        def remap_name(old_name: str) -> str:
+            if old_name not in name_remap:
+                if old_name in self.public_signals:
+                    target_name = ext.get(old_name, "/".join((*path, self.id, old_name)))
+                else:
+                    target_name = "/".join((*path, self.id, old_name))
+                name_remap[old_name] = state.ensure_net(target_name)
+            return name_remap[old_name]
+
+        net_remap: dict[int, str] = {0: ""}
         for old_id, old_name in sorted(block_net_names.items()):
             if old_id == 0 or not old_name:
                 continue
-            if old_name in self.public_signals:
-                target_name = ext.get(old_name, "/".join((*path, self.id, old_name)))
-            else:
-                target_name = "/".join((*path, self.id, old_name))
-            net_remap[old_id] = (state.ensure_net(target_name), target_name)
+            net_remap[old_id] = remap_name(old_name)
+
+        def remap_net(tok: Any) -> str:
+            # KiCad <= 9 refers to nets by number (net table at the top); KiCad 10+ by quoted name.
+            if isinstance(tok, int):
+                return net_remap.get(tok, "")
+            return remap_name(str(tok))
 
         prefix_path = "/".join((*path, self.id))
         item_idx = 0
@@ -1206,11 +1213,15 @@ class PcbBlock(NamedTuple):
                             _ensure_uuid(ch, det_uuid(f"{fp_uuid_prefix}/prop/{pname}"))
                         elif ctag == "pad" and len(ch) >= 2:
                             pnum = _sym_str(ch[1])
+                            new_pad = [ch[0], ch[1]]
                             for sub in ch[2:]:
                                 if isinstance(sub, list) and len(sub) >= 2 and _sym_str(sub[0]) == "net":
-                                    old_nid = int(_sym_str(sub[1]))
-                                    new_nid, new_nname = net_remap.get(old_nid, (0, ""))
-                                    sub[:] = [S("net"), new_nid, new_nname]
+                                    net = remap_net(sub[1])
+                                    if not net:
+                                        continue
+                                    sub = [S("net"), net]
+                                new_pad.append(sub)
+                            ch[:] = new_pad
                             _ensure_uuid(ch, det_uuid(f"{fp_uuid_prefix}/pad/{pnum}/{child_idx}"))
                         elif ctag.startswith("fp_"):
                             _ensure_uuid(ch, det_uuid(f"{fp_uuid_prefix}/{ctag}/{child_idx}"))
@@ -1231,8 +1242,7 @@ class PcbBlock(NamedTuple):
                     elif ctag == "layer" and len(ch) >= 2 and delta_flip:
                         ch[1] = _flip_layer_name(_sym_str(ch[1]))
                     elif ctag == "net" and len(ch) >= 2:
-                        new_nid, _ = net_remap.get(int(_sym_str(ch[1])), (0, ""))
-                        ch[1] = new_nid
+                        ch[:] = [S("net"), remap_net(ch[1])]
                 _ensure_uuid(node, det_uuid(f"{prefix_path}/{tag}/{item_idx}"))
                 state.items.append(node)
 
@@ -1247,8 +1257,7 @@ class PcbBlock(NamedTuple):
                         nx, ny = xform_xy(float(_sym_str(ch[1])), float(_sym_str(ch[2])))
                         ch[1], ch[2] = nx, ny
                     elif ctag == "net" and len(ch) >= 2:
-                        new_nid, _ = net_remap.get(int(_sym_str(ch[1])), (0, ""))
-                        ch[1] = new_nid
+                        ch[:] = [S("net"), remap_net(ch[1])]
                 _ensure_uuid(node, det_uuid(f"{prefix_path}/via/{item_idx}"))
                 state.items.append(node)
 
@@ -1263,18 +1272,16 @@ class PcbBlock(NamedTuple):
                     continue
                 item_idx += 1
                 node = copy.deepcopy(item)
-                new_nid, new_nname = (0, "")
+                # KiCad 10 zones carry only (net "name"); drop the legacy net_name
+                node[:] = [ch for ch in node if not (isinstance(ch, list) and ch and _sym_str(ch[0]) == "net_name")]
                 for ch in node[1:]:
                     if isinstance(ch, list) and len(ch) >= 2 and _sym_str(ch[0]) == "net":
-                        new_nid, new_nname = net_remap.get(int(_sym_str(ch[1])), (0, ""))
-                        ch[1] = new_nid
+                        ch[:] = [S("net"), remap_net(ch[1])]
                 for ch in node[1:]:
                     if not (isinstance(ch, list) and ch):
                         continue
                     ctag = _sym_str(ch[0])
-                    if ctag == "net_name" and len(ch) >= 2:
-                        ch[1] = new_nname
-                    elif ctag == "layer" and len(ch) >= 2 and delta_flip:
+                    if ctag == "layer" and len(ch) >= 2 and delta_flip:
                         ch[1] = _flip_layer_name(_sym_str(ch[1]))
                     elif ctag in ("polygon", "filled_polygon"):
                         for sub in ch[1:]:

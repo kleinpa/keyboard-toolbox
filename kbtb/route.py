@@ -25,6 +25,13 @@ def _extract_obstacles(board: Board) -> tuple[Any, list[Obstacle]]:
     net_id_to_name: dict[int, str] = {0: ""}
     obstacles: list[Obstacle] = []
 
+    def net_of(node: list[Any]) -> str:
+        # (net "name") in KiCad 10+; (net <id>) / (net <id> "name") in older formats
+        if len(node) >= 3:
+            return str(node[2])
+        tok = node[1]
+        return net_id_to_name.get(tok, "") if isinstance(tok, int) else str(tok)
+
     def add_obs(layer: str, net: str, geom: Any, obs_class: str) -> None:
         if not geom.is_empty:
             obstacles.append(Obstacle(layer, net, geom, obs_class, geom.bounds))
@@ -68,7 +75,7 @@ def _extract_obstacles(board: Board) -> tuple[Any, list[Obstacle]]:
                     elif ct == "size":
                         size = float(_sym_str(c[1]))
                     elif ct == "net":
-                        net_name = net_id_to_name.get(int(_sym_str(c[1])), "")
+                        net_name = net_of(c)
             vgeom = shapely.geometry.Point(vx, vy).buffer(max(size / 2.0, 0.25), quad_segs=6)
             add_obs("F.Cu", net_name, vgeom, "hole")
             add_obs("B.Cu", net_name, vgeom, "hole")
@@ -88,7 +95,7 @@ def _extract_obstacles(board: Board) -> tuple[Any, list[Obstacle]]:
                     elif ct == "layer":
                         layer = _sym_str(c[1])
                     elif ct == "net":
-                        net_name = net_id_to_name.get(int(_sym_str(c[1])), "")
+                        net_name = net_of(c)
             if layer in ("F.Cu", "B.Cu") and (abs(x2 - x1) > 1e-6 or abs(y2 - y1) > 1e-6):
                 sgeom = shapely.geometry.LineString([(x1, y1), (x2, y2)]).buffer(
                     width / 2.0, cap_style="round", quad_segs=4
@@ -112,7 +119,7 @@ def _extract_obstacles(board: Board) -> tuple[Any, list[Obstacle]]:
                     elif ct == "layer":
                         layer = _sym_str(c[1])
                     elif ct == "net":
-                        net_name = net_id_to_name.get(int(_sym_str(c[1])), "")
+                        net_name = net_of(c)
             if layer in ("F.Cu", "B.Cu") and (abs(x2 - x1) > 1e-6 or abs(y2 - y1) > 1e-6):
                 apts = sample_arc((x1, y1), (xm, ym), (x2, y2), steps=10)
                 ageom = shapely.geometry.LineString(apts).buffer(
@@ -159,8 +166,8 @@ def _extract_obstacles(board: Board) -> tuple[Any, list[Obstacle]]:
                         sx, sy = float(_sym_str(sub[1])), float(_sym_str(sub[2]))
                     elif st == "layers":
                         pad_layers = [_sym_str(x) for x in sub[1:]]
-                    elif st == "net" and len(sub) >= 3:
-                        pad_net = str(sub[2])
+                    elif st == "net" and len(sub) >= 2:
+                        pad_net = net_of(sub)
                     elif st == "drill":
                         for tok in sub[1:]:
                             try:

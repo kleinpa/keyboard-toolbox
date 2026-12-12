@@ -4,3 +4,5 @@ fp-info-cache
 *.kicad_pro
 *.kicad_prl
 __pycache__
+*.lck
+.history/
