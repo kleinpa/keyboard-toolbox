@@ -5,8 +5,17 @@ py_library(
     name = "autorouter",
     srcs = [
         "__init__.py",
+        "bundle.py",
+        "bus.py",
+        "fanin.py",
+        "geom.py",
         "ir.py",
+        "ir_json.py",
+        "ribbon.py",
         "router.py",
+        "run.py",
+        "stitch.py",
+        "stubs.py",
         "verify.py",
     ],
     visibility = ["//visibility:public"],
@@ -18,6 +27,15 @@ py_library(
 py_test(
     name = "autorouter_test",
     srcs = ["autorouter_test.py"],
+    deps = [
+        ":autorouter",
+        requirement("shapely"),
+    ],
+)
+
+py_test(
+    name = "bus_test",
+    srcs = ["bus_test.py"],
     deps = [
         ":autorouter",
         requirement("shapely"),

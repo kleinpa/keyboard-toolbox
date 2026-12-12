@@ -1,6 +1,5 @@
 """Create physical outlines for keyboards."""
 
-from kbtb.keyboard_pb2 import Keyboard
 from kbtb.layout import generate_placeholders, shapely_round, switch_unit
 
 

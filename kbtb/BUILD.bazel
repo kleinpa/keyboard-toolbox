@@ -18,16 +18,31 @@ py_proto_library(
 py_library(
     name = "keyboard_lib",
     srcs = [
+        "board_frame.py",
         "keyboard.py",
         "layout.py",
         "matrix.py",
         "outline.py",
         "plate.py",
+        "ribbon_frame.py",
+        "routing.py",
     ],
     visibility = ["//visibility:public"],
     deps = [
         ":keyboard_py_proto",
+        ":switches",
         requirement("shapely"),
+    ],
+)
+
+py_library(
+    name = "switches",
+    srcs = ["switches.py"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":keyboard_py_proto",
+        ":kicad",
+        "//kbtb/autorouter",
     ],
 )
 

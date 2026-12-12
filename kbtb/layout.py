@@ -84,6 +84,15 @@ def pose_closest_point(outline, point):
     )
 
 
+def level_pose_on_outline(outline, x, near):
+    """A level pose (r = 0) where the vertical line at `x` meets `outline` nearest `near`
+    (a pose), e.g. a connector centred on a symmetric board's edge."""
+    hits = outline.intersection(shapely.geometry.LineString([(x, near.y - 50), (x, near.y + 50)]))
+    pts = list(getattr(hits, "geoms", [hits]))
+    y = min((p.y for p in pts), key=lambda y: abs(y - near.y))
+    return Pose(x=x, y=y, r=0.0)
+
+
 def project_to_outline(outline, point, offset=0, flip=False):
     del flip
     outline = shapely.geometry.Polygon(outline).buffer(offset).exterior

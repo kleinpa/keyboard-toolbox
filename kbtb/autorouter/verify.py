@@ -15,14 +15,7 @@ from typing import Any
 
 import shapely.geometry
 
-from kbtb.autorouter.ir import (
-    Point2D,
-    RoutedArc,
-    RoutedPoly,
-    RoutedSegment,
-    RoutingProblem,
-    RoutingResult,
-)
+from kbtb.autorouter.ir import Point2D, RoutingProblem, RoutingResult
 
 
 def sample_arc(

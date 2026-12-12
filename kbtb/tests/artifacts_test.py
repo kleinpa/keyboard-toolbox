@@ -14,6 +14,18 @@ from kbtb.pcb import generate_kicad_pcb_file
 
 class KeyboardToolboxArtifactsTest(unittest.TestCase):
 
+    def test_outline_near_duplicate_vertices_make_no_zero_length_edges(self):
+        from kbtb.kicad import Board
+
+        # A vertex repeated a hair off (as unions can leave) would be written as a
+        # zero-length edge at the file's precision, which KiCad rejects.
+        outline = [(0, 0), (40, 0), (40, 30), (40 + 1e-7, 30 + 1e-7), (0, 30)]
+        text = Board(outline, [], [], fill_name=None).to_bytes().decode("utf-8")
+        edges = [it for it in sexpdata.loads(text)[1:] if isinstance(it, list) and it and str(it[0]) == "gr_line"]
+        ends = [tuple((tuple(f[1:3]) for f in e if isinstance(f, list) and str(f[0]) in ("start", "end"))) for e in edges]
+        self.assertEqual(len(ends), 4)
+        self.assertTrue(all(a != b for a, b in ends))
+
     def _rloc(self, relpath: str) -> str:
         srcdir = os.environ.get("TEST_SRCDIR", "")
         workspace = os.environ.get("TEST_WORKSPACE", "_main")

@@ -772,14 +772,23 @@ class PcbPolygon(NamedTuple):
         prefix = "/".join(path)
 
         def emit_ring(coords, ring_name: str) -> None:
-            pts = list(coords)
+            raw = list(coords)
             # Shapely rings repeat the first vertex at the end
-            count = len(pts) - 1 if len(pts) > 1 and pts[0] == pts[-1] else len(pts)
+            if len(raw) > 1 and raw[0] == raw[-1]:
+                raw = raw[:-1]
+            # Drop vertices within a micron of the last one kept (an outline built from
+            # unions can carry such near-duplicates): written at the file's precision they
+            # make zero-length edges, which KiCad rejects as a malformed outline.
+            pts: list = []
+            for p in raw:
+                if not pts or (p[0] - pts[-1][0]) ** 2 + (p[1] - pts[-1][1]) ** 2 >= 1e-6:
+                    pts.append(p)
+            while len(pts) > 1 and (pts[0][0] - pts[-1][0]) ** 2 + (pts[0][1] - pts[-1][1]) ** 2 < 1e-6:
+                pts.pop()
+            count = len(pts)
             for i in range(count):
                 p1 = pts[i]
                 p2 = pts[(i + 1) % count]
-                if p1 == p2:
-                    continue
                 state.items.append(
                     [
                         S("gr_line"),

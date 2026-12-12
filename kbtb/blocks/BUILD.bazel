@@ -14,13 +14,6 @@ kicad_drc_test(
 
 kicad_drc_test(
     name = "usbc_legacy_block_drc_test",
-    allow_unconnected = True,
-    ignore_types = [
-        "clearance",
-        "courtyards_overlap",
-        "silk_over_copper",
-        "silk_overlap",
-        "solder_mask_bridge",
-    ],
+    allow_unconnected = True,  # ground joins through the board's pour
     src = "usbc_legacy.kicad_pcb",
 )

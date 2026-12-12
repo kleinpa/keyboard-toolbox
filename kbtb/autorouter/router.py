@@ -1,19 +1,19 @@
 """Deterministic v1 constrained 2D autorouter: single-layer Chains + RubberBandRealizer.
 
 Design principles:
-  - Zero keyboard or KiCad dependencies (operates purely on `RoutingProblem` IR).
+  - Zero keyboard or KiCad dependencies (operates purely on the IR).
   - Single strict wrap margin per obstacle class (gaps narrower than margin are blocked,
     forcing traces cleanly around obstacle clusters rather than squeezing between pins).
   - Exact 180-degree through-pad G1 biarcs on clear spans (dead-straight on collinear
     runs, zero arbitrary curves), falling back to continuous-space A* visibility graph +
-    smooth C1 circular rubber-band fillets around obstacles.
+    the largest clear circular fillet at each corner (the same fillets ribbons use).
   - Sequential obstacle registration guarantees crossing-free concentric wrapping.
 """
 
 from __future__ import annotations
 
 import heapq
-from math import acos, hypot, pi, sin, tan
+from math import hypot
 from typing import Any
 
 import shapely.geometry
@@ -29,18 +29,28 @@ from kbtb.autorouter.ir import (
     RoutedSegment,
     RoutingProblem,
     RoutingResult,
+    Port,
+)
+from kbtb.autorouter.geom import (
+    Seg,
+    at_width,
+    biarc,
+    class_margin,
+    clear_line,
+    fillet_corners,
+    from_routed,
+    length,
+    obs_margin,
+    point_at,
+    routed_obstacles,
+    tangent_at,
+    to_routed,
 )
 from kbtb.autorouter.verify import bboxes_within, sample_arc
 
 
 def _pt_key(p: Point2D) -> tuple[int, int]:
     return (round(p[0] * 1000), round(p[1] * 1000))
-
-
-def _obs_margin(obs: Obstacle, class_margins: dict[str, float], default_spacing: float) -> float:
-    if obs.obstacle_class == "_routed":
-        return default_spacing
-    return class_margins.get(obs.obstacle_class, 0.28)
 
 
 def _polyline_clear(
@@ -51,20 +61,10 @@ def _polyline_clear(
     class_margins: dict[str, float],
     default_spacing: float,
 ) -> bool:
-    line = shapely.geometry.LineString(pts)
-    if not board_interior.contains(line):
-        return False
-    lb = line.bounds
-    for obs in obstacles:
-        min_d = half_width + _obs_margin(obs, class_margins, default_spacing)
-        if not bboxes_within(lb, obs.bounds, min_d + 0.05):
-            continue
-        if line.distance(obs.geom) < min_d:
-            return False
-    return True
+    return clear_line(pts, half_width, board_interior, obstacles, class_margin(class_margins, default_spacing), tol=0.0)
 
 
-def _route_visibility_astar(
+def visibility_path(
     p_start: Point2D,
     p_end: Point2D,
     board_interior: Any,
@@ -74,8 +74,14 @@ def _route_visibility_astar(
     class_margins: dict[str, float],
     default_spacing: float,
     max_detour_ratio: float = 1.75,
+    corridor: float = 5.5,
+    vertex_slack: float = 0.12,
 ) -> list[Point2D] | None:
-    """Find shortest obstacle-free any-angle path via local A* tangent visibility graph."""
+    """Find shortest obstacle-free any-angle path via local A* tangent visibility graph.
+
+    `corridor` bounds which obstacles contribute graph vertices; `vertex_slack` is how far
+    beyond the required clearance the vertices sit (room for later fillets to cut corners).
+    """
     direct_dist = hypot(p_end[0] - p_start[0], p_end[1] - p_start[1])
     if direct_dist < 1e-4:
         return None
@@ -85,7 +91,7 @@ def _route_visibility_astar(
         if not prep_interior.contains(pt):
             return None
         for obs in foreign_obs:
-            min_d = half_w + _obs_margin(obs, class_margins, default_spacing)
+            min_d = half_w + obs_margin(obs, class_margins, default_spacing)
             if bboxes_within((ep[0], ep[1], ep[0], ep[1]), obs.bounds, min_d + 0.05):
                 if pt.distance(obs.geom) < min_d - 0.02:
                     return None
@@ -93,18 +99,18 @@ def _route_visibility_astar(
     if _polyline_clear([p_start, p_end], board_interior, foreign_obs, half_w, class_margins, default_spacing):
         return [p_start, p_end]
 
-    corridor = shapely.geometry.LineString([p_start, p_end]).buffer(5.5, cap_style="round")
-    cb = corridor.bounds
-    local_obs = [o for o in foreign_obs if bboxes_within(cb, o.bounds, 1.0) and corridor.intersects(o.geom)]
+    corridor_geom = shapely.geometry.LineString([p_start, p_end]).buffer(corridor, cap_style="round")
+    cb = corridor_geom.bounds
+    local_obs = [o for o in foreign_obs if bboxes_within(cb, o.bounds, 1.0) and corridor_geom.intersects(o.geom)]
     if not local_obs:
         return None
 
     blocked_polys = []
     vertex_polys = []
     for obs in local_obs:
-        min_d = half_w + _obs_margin(obs, class_margins, default_spacing)
+        min_d = half_w + obs_margin(obs, class_margins, default_spacing)
         blocked_polys.append(obs.geom.buffer(min_d + 0.02, quad_segs=4))
-        vertex_polys.append(obs.geom.buffer(min_d + 0.12, quad_segs=4))
+        vertex_polys.append(obs.geom.buffer(min_d + vertex_slack, quad_segs=4))
 
     blocked_union = shapely.ops.unary_union(blocked_polys)
     prep_blocked = shapely.prepared.prep(blocked_union)
@@ -180,37 +186,6 @@ def _route_visibility_astar(
     return path
 
 
-def _arc_from_tangents(
-    a: Point2D,
-    q: Point2D,
-    b: Point2D,
-    net: str,
-    width: float,
-    layer: str,
-) -> tuple[RoutedSegment | RoutedArc, list[Point2D]]:
-    """Build exact circular arc from `a` to `b` tangent to `a->q` and `q->b` (`|q-a| == |b-q|`)."""
-    v1x, v1y = q[0] - a[0], q[1] - a[1]
-    v2x, v2y = b[0] - q[0], b[1] - q[1]
-    l1, l2 = hypot(v1x, v1y), hypot(v2x, v2y)
-    chord = hypot(b[0] - a[0], b[1] - a[1])
-    if l1 < 1e-5 or l2 < 1e-5 or chord < 1e-5:
-        return RoutedSegment(net, a, b, width, layer), [a, b]
-    u1x, u1y = v1x / l1, v1y / l1
-    u2x, u2y = v2x / l2, v2y / l2
-    dot = max(-1.0, min(1.0, u1x * u2x + u1y * u2y))
-    phi = acos(dot)
-    if phi < 0.015:
-        return RoutedSegment(net, a, b, width, layer), [a, b]
-    hx, hy = (a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0
-    qx, qy = q[0] - hx, q[1] - hy
-    ql = hypot(qx, qy)
-    if ql < 1e-6:
-        return RoutedSegment(net, a, b, width, layer), [a, b]
-    sagitta = (chord / 2.0) * tan(phi / 4.0)
-    pm = (hx + sagitta * (qx / ql), hy + sagitta * (qy / ql))
-    return RoutedArc(net, a, pm, b, width, layer), sample_arc(a, pm, b, steps=12)
-
-
 def _build_biarc(
     p0: Point2D,
     t0: Point2D,
@@ -220,48 +195,22 @@ def _build_biarc(
     width: float,
     layer: str,
 ) -> tuple[list[RoutedSegment | RoutedArc], list[Point2D]] | None:
-    """Build exact G1 equal-chord circular biarc matching `(p0, t0)` and `(p1, t1)`."""
-    vx, vy = p1[0] - p0[0], p1[1] - p0[1]
-    L = hypot(vx, vy)
-    if L < 1e-4:
+    """`geom.biarc` as routed copper plus its sampled centre line."""
+    prims = biarc(p0, t0, p1, t1)
+    if prims is None:
         return None
-    vhx, vhy = vx / L, vy / L
-    if t0[0] * vhx + t0[1] * vhy < 0:
-        t0 = (-t0[0], -t0[1])
-    if t1[0] * vhx + t1[1] * vhy < 0:
-        t1 = (-t1[0], -t1[1])
-    if t0[0] * vhx + t0[1] * vhy < 0.25 or t1[0] * vhx + t1[1] * vhy < 0.25:
-        return None
-
-    if t0[0] * vhx + t0[1] * vhy > 0.999 and t1[0] * vhx + t1[1] * vhy > 0.999:
-        return [RoutedSegment(net, p0, p1, width, layer)], [p0, p1]
-
-    t_dot = max(-1.0, min(1.0, t0[0] * t1[0] + t0[1] * t1[1]))
-    tsum_x, tsum_y = t0[0] + t1[0], t0[1] + t1[1]
-    a_coef = 2.0 * t_dot - 2.0
-    b_coef = -2.0 * (vx * tsum_x + vy * tsum_y)
-    c_coef = L * L
-
-    if abs(a_coef) < 1e-8:
-        if abs(b_coef) < 1e-8:
-            return None
-        d = -c_coef / b_coef
-    else:
-        disc = b_coef * b_coef - 4.0 * a_coef * c_coef
-        if disc < 0:
-            return None
-        d = (-b_coef - disc ** 0.5) / (2.0 * a_coef)
-
-    if d <= 1e-4 or d > L * 1.25:
-        return None
-
-    q1 = (p0[0] + d * t0[0], p0[1] + d * t0[1])
-    q2 = (p1[0] - d * t1[0], p1[1] - d * t1[1])
-    joint = ((q1[0] + q2[0]) / 2.0, (q1[1] + q2[1]) / 2.0)
-
-    prim1, pts1 = _arc_from_tangents(p0, q1, joint, net, width, layer)
-    prim2, pts2 = _arc_from_tangents(joint, q2, p1, net, width, layer)
-    return [prim1, prim2], pts1 + pts2[1:]
+    ends = [p0, *(point_at(p, length(p)) for p in prims[:-1]), p1]
+    routed: list[RoutedSegment | RoutedArc] = []
+    pts: list[Point2D] = [p0]
+    for p, a, b in zip(prims, ends, ends[1:]):
+        if isinstance(p, Seg):
+            routed.append(RoutedSegment(net, a, b, width, layer))
+            pts.append(b)
+        else:
+            mid = point_at(p, length(p) / 2)
+            routed.append(RoutedArc(net, a, mid, b, width, layer))
+            pts.extend(sample_arc(a, mid, b, steps=12)[1:])
+    return routed, pts
 
 
 def _fillet_rubber_band(
@@ -273,78 +222,23 @@ def _fillet_rubber_band(
     foreign_obs: list[Obstacle],
     class_margins: dict[str, float],
     default_spacing: float,
+    min_r: float = 0.3,
+    max_r: float = 40.0,
 ) -> tuple[list[RoutedSegment | RoutedArc], list[Point2D]]:
-    """Smooth a multi-segment visibility path with C1 circular tangent fillets."""
+    """Round each corner of a visibility path with the largest clear fillet (`geom.fillet_corners`);
+    straight segments if even the smallest fillets leave the trace unclear."""
     if len(path) <= 2:
         return [RoutedSegment(net, path[0], path[-1], width, layer)], path
+    margin = class_margin(class_margins, default_spacing)
 
-    half_w = width / 2.0
-    n = len(path)
-    for fillet_scale in (1.0, 0.55):
-        prims: list[RoutedSegment | RoutedArc] = []
-        sampled_all: list[Point2D] = [path[0]]
-        cur = path[0]
+    def is_clear(pts: list[Point2D]) -> bool:
+        return clear_line(pts, width / 2.0, board_interior, foreign_obs, margin, tol=0.0)
 
-        for i in range(1, n - 1):
-            p_prev, p_curr, p_next = path[i - 1], path[i], path[i + 1]
-            v_in_x, v_in_y = p_prev[0] - p_curr[0], p_prev[1] - p_curr[1]
-            v_out_x, v_out_y = p_next[0] - p_curr[0], p_next[1] - p_curr[1]
-            l_in, l_out = hypot(v_in_x, v_in_y), hypot(v_out_x, v_out_y)
-            if l_in < 1e-4 or l_out < 1e-4:
-                continue
-            ux, uy = v_in_x / l_in, v_in_y / l_in
-            vx, vy = v_out_x / l_out, v_out_y / l_out
-            dot = max(-1.0, min(1.0, ux * vx + uy * vy))
-            theta = acos(dot)
-            half_theta = theta / 2.0
-
-            if abs(pi - theta) < 0.08 or half_theta < 0.05:
-                if hypot(p_curr[0] - cur[0], p_curr[1] - cur[1]) > 1e-4:
-                    prims.append(RoutedSegment(net, cur, p_curr, width, layer))
-                    sampled_all.append(p_curr)
-                    cur = p_curr
-                continue
-
-            max_r = 3.5 * fillet_scale
-            t_from_r = max_r / max(tan(half_theta), 1e-4)
-            t = min(0.46 * l_in, 0.46 * l_out, t_from_r)
-            if t < 0.15:
-                if hypot(p_curr[0] - cur[0], p_curr[1] - cur[1]) > 1e-4:
-                    prims.append(RoutedSegment(net, cur, p_curr, width, layer))
-                    sampled_all.append(p_curr)
-                    cur = p_curr
-                continue
-
-            t_in = (p_curr[0] + t * ux, p_curr[1] + t * uy)
-            t_out = (p_curr[0] + t * vx, p_curr[1] + t * vy)
-            bx, by = ux + vx, uy + vy
-            bl = hypot(bx, by)
-            if bl < 1e-6:
-                continue
-            bx, by = bx / bl, by / bl
-            r_fillet = t * tan(half_theta)
-            dist_c = r_fillet / sin(half_theta)
-            cx = p_curr[0] + dist_c * bx
-            cy = p_curr[1] + dist_c * by
-            p_mid = (cx - r_fillet * bx, cy - r_fillet * by)
-
-            if hypot(t_in[0] - cur[0], t_in[1] - cur[1]) > 1e-4:
-                prims.append(RoutedSegment(net, cur, t_in, width, layer))
-                sampled_all.append(t_in)
-            arc_pts = sample_arc(t_in, p_mid, t_out, steps=12)
-            prims.append(RoutedArc(net, t_in, p_mid, t_out, width, layer))
-            sampled_all.extend(arc_pts[1:])
-            cur = t_out
-
-        if hypot(path[-1][0] - cur[0], path[-1][1] - cur[1]) > 1e-4:
-            prims.append(RoutedSegment(net, cur, path[-1], width, layer))
-            sampled_all.append(path[-1])
-
-        if _polyline_clear(sampled_all, board_interior, foreign_obs, half_w, class_margins, default_spacing):
-            return prims, sampled_all
-
-    segs = [RoutedSegment(net, path[i], path[i + 1], width, layer) for i in range(len(path) - 1)]
-    return segs, path
+    smooth = fillet_corners(path, min_r=min_r, max_r=max_r, is_clear=is_clear)
+    pts = smooth.sample(0.3)
+    if is_clear(pts):
+        return to_routed(at_width(smooth.prims, width), net, layer), pts
+    return [RoutedSegment(net, path[i], path[i + 1], width, layer) for i in range(len(path) - 1)], list(path)
 
 
 def make_teardrop_poly(
@@ -398,8 +292,9 @@ def _chain_pad_tangents(pads: list[Point2D]) -> dict[int, Point2D]:
     return tangents
 
 
-def route_problem(problem: RoutingProblem) -> RoutingResult:
-    """Solve a single-layer Chain-only `RoutingProblem` using visibility graph + RubberBandRealizer."""
+def route_trunks(problem: RoutingProblem) -> RoutingResult:
+    """Join each of `problem.chains` pad to pad, around `problem.obstacles` (visibility A*,
+    then the largest clear fillets)."""
     class_margins = problem.class_margins
     obs_by_layer: dict[str, list[Obstacle]] = {}
     mounting_holes: list[Any] = []
@@ -444,7 +339,8 @@ def route_problem(problem: RoutingProblem) -> RoutingResult:
 
     pad_teardrops: dict[tuple[str, str, tuple[int, int]], list[Any]] = {}
 
-    for layer, _, _, h_idx, ch, tmap in hop_jobs:
+    hop_prims: dict[tuple[int, int], list[RoutedSegment | RoutedArc]] = {}
+    for layer, _, c_idx, h_idx, ch, tmap in hop_jobs:
         p1, p2 = ch.pads[h_idx], ch.pads[h_idx + 1]
         half_w = ch.width / 2.0
         board_interior, prep_interior = get_board_interior(half_w)
@@ -487,7 +383,7 @@ def route_problem(problem: RoutingProblem) -> RoutingResult:
 
         # Step 2: Fallback to continuous-space A* visibility graph + RubberBandRealizer fillets
         if prims is None:
-            path = _route_visibility_astar(
+            path = visibility_path(
                 p1,
                 p2,
                 board_interior=board_interior,
@@ -511,6 +407,7 @@ def route_problem(problem: RoutingProblem) -> RoutingResult:
                 default_spacing=ch.spacing,
             )
 
+        hop_prims[(c_idx, h_idx)] = prims
         for prim in prims:
             if isinstance(prim, RoutedSegment):
                 segments.append(prim)
@@ -529,9 +426,9 @@ def route_problem(problem: RoutingProblem) -> RoutingResult:
                 if td_pts:
                     td_poly = shapely.geometry.Polygon(td_pts)
                     if td_interior.contains(td_poly) and all(
-                        td_poly.distance(o.geom) >= _obs_margin(o, class_margins, ch.spacing)
+                        td_poly.distance(o.geom) >= obs_margin(o, class_margins, ch.spacing)
                         for o in foreign_obs
-                        if bboxes_within(td_poly.bounds, o.bounds, _obs_margin(o, class_margins, ch.spacing) + 0.05)
+                        if bboxes_within(td_poly.bounds, o.bounds, obs_margin(o, class_margins, ch.spacing) + 0.05)
                     ):
                         pad_teardrops.setdefault((ch.net, layer, _pt_key(pad_pt)), []).append(td_poly)
 
@@ -551,9 +448,23 @@ def route_problem(problem: RoutingProblem) -> RoutingResult:
                 if len(coords) >= 3:
                     polys.append(RoutedPoly(net, coords, layer))
 
+    # Each chain's two ends, travelling the way its trace arrives there.
+    ends: list[Port] = []
+    for c_idx, ch in enumerate(problem.chains):
+        last = len(ch.pads) - 2
+        if (c_idx, 0) in hop_prims:
+            first, _ = from_routed(hop_prims[(c_idx, 0)][:1])[0]
+            t = tangent_at(first, 0.0)
+            ends.append(Port(ch.net, ch.pads[0], (-t[0], -t[1]), ch.layer, ch.width))
+        if (c_idx, last) in hop_prims:
+            final, _ = from_routed(hop_prims[(c_idx, last)][-1:])[0]
+            ends.append(Port(ch.net, ch.pads[-1], tangent_at(final, length(final)), ch.layer, ch.width))
+
     return RoutingResult(
         segments=segments,
         arcs=arcs,
         polys=polys,
+        copper=routed_obstacles([*segments, *arcs, *polys]),
+        ends=ends,
         unrouted_hops=unrouted_hops,
     )

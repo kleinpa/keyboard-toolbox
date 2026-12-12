@@ -16,7 +16,6 @@ When in doubt read the code:
 https://github.com/ijprest/kle-serial/blob/master/index.ts
 """
 
-import io
 import json
 from math import sin, cos, radians, isclose
 

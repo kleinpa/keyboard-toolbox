@@ -1,22 +1,26 @@
 """Component definitions and hierarchical circuit layouts for keyboard PCBs."""
 
-from math import atan2, cos, degrees, radians, sin
+import dataclasses
 
 import shapely.geometry
 
 from kbtb.keyboard_pb2 import Keyboard
-from kbtb.autorouter import make_teardrop_poly
 from kbtb.kicad import (
     Board,
     PcbBlock,
     PcbCircle,
     PcbComponent,
-    PcbCopperPoly,
     PcbPosition,
     PcbSection,
     PcbText,
 )
-from kbtb.route import route_matrix_trunks
+from kbtb.autorouter import FaninStyle, Port, Ribbon
+from kbtb.board_frame import board_frame
+from kbtb.matrix import controller_matrix_pads, matrix_net_anchors
+from kbtb.ribbon_frame import ribbon_frame
+from kbtb.route import BoardPass, ConnectNets, ControllerFanin, MatrixTrunks, StitchVias, route_board
+from kbtb.routing import routing_passes
+from kbtb.switches import switch_profile
 
 
 def resistor_0603(
@@ -52,18 +56,6 @@ def capacitor_0603(
         value=val,
         reference_visible=reference_visible,
         value_visible=value_visible,
-        pins=["a", "b"],
-        lcsc=lcsc,
-    )
-
-
-def diode_sod323(val: str, pose: PcbPosition, lcsc: str | None = "C2128"):
-    return PcbComponent(
-        "com_gitlab_kicad_libraries_kicad_footprints/Diode_SMD.pretty:D_SOD-323",
-        reference_prefix="D",
-        pose=pose,
-        value=val,
-        keep_upright=True,
         pins=["a", "b"],
         lcsc=lcsc,
     )
@@ -402,59 +394,6 @@ def solder_jumper_2_open(pose: PcbPosition, value: str = "BOOT"):
         reference_visible=False,
         value_visible=False,
         pins=["a", "b"],
-    )
-
-
-def mx_switch(pose: PcbPosition):
-    return PcbComponent(
-        "com_github_kleinpa_keyboardtoolbox/kbtb/kicad_modules:SW_Cherry_MX_PCB",
-        "SW",
-        pose=pose,
-        value_visible=False,
-        reference_visible=False,
-        pins=["a", "b"],
-        teardrops=True,
-    )
-
-
-def choc_switch(pose: PcbPosition):
-    """Kailh Choc v1 (PG1350) low-profile switch, PCB-mount solder pins."""
-    return PcbComponent(
-        "com_github_kleinpa_keyboardtoolbox/kbtb/kicad_modules:SW_Kailh_Choc_V1_PCB",
-        "SW",
-        pose=pose,
-        value_visible=False,
-        reference_visible=False,
-        pins=["a", "b"],
-        teardrops=True,
-    )
-
-
-def switch_footprint(kb_switch, pose: PcbPosition):
-    if kb_switch == Keyboard.SWITCH_CHERRY_MX:
-        return mx_switch(pose)
-    if kb_switch == Keyboard.SWITCH_KAILH_PG1350:
-        return choc_switch(pose)
-    raise RuntimeError(f"unknown switch footprint: {kb_switch}")
-
-
-def mx_stabilizer(size: float, pose: PcbPosition):
-    if 2.0 <= size < 3.0:
-        mod = "Stab_Cherry_MX_2.00u_PCB"
-    elif 3.0 <= size < 6.0:
-        mod = "Stab_Cherry_MX_3.00u_PCB"
-    elif 6.0 <= size < 7.0:
-        mod = "Stab_Cherry_MX_6.25u_PCB"
-    elif size >= 7.0:
-        mod = "Stab_Cherry_MX_7.00u_PCB"
-    else:
-        raise RuntimeError(f"unknown mx_stabilizer size: {size}")
-    return PcbComponent(
-        f"com_github_kleinpa_keyboardtoolbox/kbtb/kicad_modules:{mod}",
-        "ST",
-        pose=pose,
-        value_visible=False,
-        reference_visible=False,
     )
 
 
@@ -871,92 +810,13 @@ def controller_rp2040(id: str, pose: PcbPosition):
     )
 
 
-def mx_switch_set(id: str, pose: PcbPosition, key, i):
-    """One Cherry MX switch + its SOD-323 diode, with the pre-routed switch-to-diode trace."""
-    del i
-    cmp = PcbSection(id, {"a", "b", "switch-to-diode"})
-    sw = mx_switch(pose.offset(r=key.switch_r))
-    diode = diode_sod323("4148", pose.offset(-5, -5.5, 180, flip=True))
-
-    cmp = cmp.add(sw, {"a": "a", "b": "switch-to-diode"})
-    cmp = cmp.add(diode, {"b": "b", "a": "switch-to-diode"})
-
-    # Stage 1 pre-routed switch-to-diode trace on B.Cu: direct straight line (no arbitrary bow)
-    # with a real filled copper teardrop flaring out of the round Cherry MX THT switch pad.
-    diode_layer = "B.Cu" if diode.pose.flip else "F.Cu"
-    sw_p2 = sw.pad_xy(2)
-    d_p1 = diode.pad_xy(1)
-    sw_rot = key.switch_r % 360.0
-    if 135.0 <= sw_rot <= 225.0:
-        wp = pose.offset(0.0, -3.3)
-        cmp = cmp.arc("switch-to-diode", sw_p2, (wp.x, wp.y), d_p1, width=0.45, layer=diode_layer)
-        exit_dir = (wp.x - sw_p2[0], wp.y - sw_p2[1])
-    else:
-        cmp = cmp.trace("switch-to-diode", [sw_p2, d_p1], width=0.45, layer=diode_layer)
-        exit_dir = (d_p1[0] - sw_p2[0], d_p1[1] - sw_p2[1])
-    td_pts = make_teardrop_poly(sw_p2, exit_dir, pad_radius=1.1, trace_width=0.45)
-    if td_pts:
-        cmp = cmp.add(PcbCopperPoly("switch-to-diode", td_pts, layer=diode_layer), {"switch-to-diode": "switch-to-diode"})
-
-    if key.HasField("stabilizer") and key.stabilizer.size >= 2.0:
-        cmp = cmp.add(
-            mx_stabilizer(key.stabilizer.size, pose.offset(r=-key.stabilizer.r))
-        )
-
-    return cmp
-
-
-# Kailh Choc v1 matrix cell (key-local, KiCad y-down):
-#   column  -> switch pin 2 (0, -5.9), routed on F.Cu
-#   switch pin 1 (5, -3.8) -> diode anode, short straight drop on B.Cu
-#   diode cathode -> row, routed on B.Cu (the controller side) along the top of the key
-# Current flows column -> switch -> diode -> row (same polarity as the MX cell).
-CHOC_DIODE_CENTER = (5.0, -6.45)  # far (row) pad stays >0.56 mm inside a key-hugging outline
-
-
-def choc_diode(pose: PcbPosition, sw_pad1: tuple[float, float]):
-    """Upright SOD-323 above switch pin 1, anode (pad 2) toward the switch."""
-    best = None
-    for r in (90, 270):
-        d = diode_sod323("4148", pose.offset(*CHOC_DIODE_CENTER, r, flip=True))
-        ax, ay = d.pad_xy(2)
-        dist = (ax - sw_pad1[0]) ** 2 + (ay - sw_pad1[1]) ** 2
-        if best is None or dist < best[0]:
-            best = (dist, d)
-    return best[1]
-
-
-def choc_switch_set(id: str, pose: PcbPosition, key):
-    cmp = PcbSection(id, {"a", "b", "switch-to-diode"})
-    sw = choc_switch(pose.offset(r=key.switch_r))
-    diode = choc_diode(pose, sw.pad_xy(1))
-    cmp = cmp.add(sw, {"a": "switch-to-diode", "b": "b"})
-    cmp = cmp.add(diode, {"a": "a", "b": "switch-to-diode"})  # pad 1 cathode -> row, pad 2 anode -> switch
-    sw_p1, d_anode = sw.pad_xy(1), diode.pad_xy(2)
-    cmp = cmp.trace("switch-to-diode", [sw_p1, d_anode], width=0.45, layer="B.Cu")
-    td_pts = make_teardrop_poly(sw_p1, (d_anode[0] - sw_p1[0], d_anode[1] - sw_p1[1]), pad_radius=1.0, trace_width=0.45)
-    if td_pts:
-        cmp = cmp.add(PcbCopperPoly("switch-to-diode", td_pts, layer="B.Cu"), {"switch-to-diode": "switch-to-diode"})
-    return cmp, sw, diode
-
-
 def generate_kicad_pcb_file(kb: Keyboard) -> bytes:
-    x_scale = 1.0
-    x_offset = 16.0 - min(p.x * x_scale for p in kb.outline_polygon)
-    y_scale = -1.0
-    y_offset = 16.0 - min(p.y * y_scale for p in kb.outline_polygon)
+    board = board_frame(kb)
 
     def scale(pose, flip=False) -> PcbPosition:
-        x = x_scale * pose.x + x_offset
-        y = y_scale * pose.y + y_offset
-        r = degrees(
-            atan2(y_scale * sin(radians(pose.r)), x_scale * cos(radians(pose.r)))
-        )
-        return PcbPosition(x, y, r, flip)
+        return PcbPosition(*board.pose(pose), flip)
 
-    outline = shapely.geometry.polygon.Polygon(
-        [(x_offset + x_scale * o.x, y_offset + y_scale * o.y) for o in kb.outline_polygon]
-    )
+    outline = shapely.geometry.polygon.Polygon([board.xy(o.x, o.y) for o in kb.outline_polygon])
 
     matrix = {f"matrix-{k.controller_pin_low}" for k in kb.keys} | {
         f"matrix-{k.controller_pin_high}" for k in kb.keys
@@ -1062,41 +922,81 @@ def generate_kicad_pcb_file(kb: Keyboard) -> bytes:
     else:
         raise RuntimeError(f"unknown controller: {kb.controller}")
 
-    fcu_net_pads: dict[str, list[tuple[float, float]]] = {}
-    bcu_net_pads: dict[str, list[tuple[float, float]]] = {}
-    if kb.switch in (Keyboard.SWITCH_CHERRY_MX, Keyboard.SWITCH_KAILH_PG1350):
-        for i, key in enumerate(kb.keys):
-            key_pose = scale(key.pose)
-            low_sig = f"matrix-{key.controller_pin_low}"
-            high_sig = f"matrix-{key.controller_pin_high}"
-            if kb.switch == Keyboard.SWITCH_KAILH_PG1350:
-                cell, sw, diode = choc_switch_set(f"switch-{i}", key_pose, key)
-                cmp = cmp.add(cell, {"a": low_sig, "b": high_sig})
-                fcu_net_pads.setdefault(high_sig, []).append(sw.pad_xy(2))   # columns on F.Cu
-                bcu_net_pads.setdefault(low_sig, []).append(diode.pad_xy(1))  # rows on B.Cu
-                continue
-            cmp = cmp.add(
-                mx_switch_set(f"switch-{i}", key_pose, key, i),
-                {
-                    "a": low_sig,
-                    "b": high_sig,
-                },
-            )
-            sw_pad1 = mx_switch(key_pose.offset(r=key.switch_r)).pad_xy(1)
-            diode_pad2 = diode_sod323("4148", key_pose.offset(-5, -5.5, 180, flip=True)).pad_xy(2)
-            fcu_net_pads.setdefault(low_sig, []).append(sw_pad1)
-            bcu_net_pads.setdefault(high_sig, []).append(diode_pad2)
-    else:
-        raise RuntimeError(f"unknown switch footprint: {kb.switch}")
+    profile = switch_profile(kb.switch)
+    net_pads: dict[str, dict[str, list[tuple[float, float]]]] = {"F.Cu": {}, "B.Cu": {}}
+    cells = []
+    for i, key in enumerate(kb.keys):
+        low_sig = f"matrix-{key.controller_pin_low}"
+        high_sig = f"matrix-{key.controller_pin_high}"
+        cell = profile.cell(f"switch-{i}", scale(key.pose), key)
+        cells.append(cell)
+        cmp = cmp.add(cell.section, {"a": low_sig, "b": high_sig})
+        for sig, pad in ((low_sig, cell.row), (high_sig, cell.col)):
+            net_pads[pad.layer].setdefault(sig, []).append(pad.xy)
+    fcu_net_pads, bcu_net_pads = net_pads["F.Cu"], net_pads["B.Cu"]
 
     holes = [
-        PcbCircle(x_scale * h.x + x_offset, y_scale * h.y + y_offset, kb.hole_diameter)
+        PcbCircle(*board.xy(h.x, h.y), kb.hole_diameter)
         for h in kb.hole_positions
         if kb.hole_diameter > 0
     ]
 
-    # Stage 2: deterministic any-angle 2-layer matrix trunk routing (F.Cu low / B.Cu high, 0 vias)
-    cmp = route_matrix_trunks(cmp, outline, holes, fcu_net_pads, bcu_net_pads)
+    def ribbon(rb: Keyboard.Ribbon) -> Ribbon:
+        # Parallel lanes beneath a row of keys, each column joining from its key's column
+        # pad, in the channel the board defines.
+        layer = "B.Cu"
+        poses = [scale(kb.keys[i].pose) for i in rb.keys]
+        frame = ribbon_frame([(p.x, p.y, p.r) for p in poses], rb)
+        sources = []
+        for i in rb.keys:
+            pad = cells[i].col
+            if pad.layer != layer and not pad.through_hole:
+                raise RuntimeError(f"ribbon on {layer}: key {i}'s column pad is on {pad.layer} only")
+            sources.append(Port(f"matrix-{kb.keys[i].controller_pin_high}", pad.xy, None, layer, 0.55))
+        return Ribbon(
+            sources=sources,
+            start=frame.start,
+            start_down=frame.start_down,
+            end=frame.end,
+            end_dir=frame.end_dir,
+            end_down=frame.end_down,
+            walls=[shapely.geometry.Polygon(w) for w in frame.walls],
+            layer=layer,
+            lane_pitch=frame.lane_pitch,
+        )
+
+    def fanin(f: Keyboard.Routing.Fanin) -> ControllerFanin:
+        rows, cols = matrix_net_anchors(kb)
+        pads = controller_matrix_pads(kb)
+        style = FaninStyle()
+        if f.HasField("spread"):
+            style = dataclasses.replace(style, spread=f.spread)
+        if f.fan_angle:
+            style = dataclasses.replace(style, fan_angle=f.fan_angle)
+        return ControllerFanin({f"matrix-{n}": (xy, pads[n]) for n, xy in {**rows, **cols}.items()}, style)
+
+    passes: list[BoardPass] = []
+    for p in routing_passes(kb):
+        kind = p.WhichOneof("kind")
+        if kind == "connect":
+            passes.append(ConnectNets(tuple(p.connect.nets)))
+        elif kind == "ribbon":
+            passes.append(ribbon(p.ribbon))
+        elif kind == "trunks":
+            passes.append(MatrixTrunks())
+        elif kind == "fanin":
+            passes.append(fanin(p.fanin))
+        elif kind == "stitch":
+            s = p.stitch
+            passes.append(
+                StitchVias(
+                    tuple(s.fence_nets),
+                    edge_pitch=s.edge_pitch if s.HasField("edge_pitch") else 8.0,
+                    fence_pitch=s.fence_pitch if s.HasField("fence_pitch") else 4.0,
+                )
+            )
+    if passes:
+        cmp = route_board(cmp, outline, holes, fcu_net_pads, bcu_net_pads, passes)
 
     components = [cmp]
     if kb.info_text:
