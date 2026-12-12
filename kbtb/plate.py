@@ -5,6 +5,7 @@ import shapely.affinity
 import shapely.geometry
 import shapely.ops
 
+from kbtb.keyboard_pb2 import Keyboard
 from kbtb.layout import shapely_round
 
 cutout_geom_mx = shapely.geometry.polygon.Polygon(
@@ -13,6 +14,15 @@ cutout_geom_mx = shapely.geometry.polygon.Polygon(
         (7, -7),
         (-7, -7),
         (-7, 7),
+    ]
+)
+# Kailh Choc v1 (PG1350) plate cutout: 13.8 mm square
+cutout_geom_choc = shapely.geometry.polygon.Polygon(
+    [
+        (6.9, 6.9),
+        (6.9, -6.9),
+        (-6.9, -6.9),
+        (-6.9, 6.9),
     ]
 )
 cutout_geom_mx_alps = shapely.geometry.polygon.Polygon(
@@ -132,11 +142,17 @@ def cherry_stabilizer(length):
     )
 
 
-def generate_cherry_cutout(key, corner_radius=0.3, resolution=16, shift=0):
-    x, y, r = key.pose.x, key.pose.y, key.pose.r
-    shape = cutout_geom_mx
+def switch_cutout_size(switch) -> float:
+    """Square plate cutout edge length in mm for a Keyboard.SwitchCompatibility value."""
+    return 13.8 if switch == Keyboard.SWITCH_KAILH_PG1350 else 14.0
 
-    if key.HasField("stabilizer"):
+
+def generate_cherry_cutout(key, corner_radius=0.3, resolution=16, shift=0, switch=None):
+    x, y, r = key.pose.x, key.pose.y, key.pose.r
+    choc = switch == Keyboard.SWITCH_KAILH_PG1350
+    shape = cutout_geom_choc if choc else cutout_geom_mx
+
+    if key.HasField("stabilizer") and not choc:
         stab_geom = cherry_stabilizer(key.stabilizer.size)
         if stab_geom:
             shape = shape.union(
@@ -163,7 +179,7 @@ def generate_plate(kb, padding=0, mounting_holes=False, cutouts=True):
 
     if cutouts:
         for key in kb.keys:
-            features.append(generate_cherry_cutout(key, shift=cutout_padding))
+            features.append(generate_cherry_cutout(key, shift=cutout_padding, switch=kb.switch))
 
     if mounting_holes and kb.hole_diameter > 0:
         for h in kb.hole_positions:

@@ -188,11 +188,15 @@ def optimize_matrix_pins(kb: Keyboard) -> dict[str, list[int]]:
         )
 
     def key_board_xy(k: Keyboard.Key, is_row: bool) -> tuple[float, float]:
-        # Row connects to diode pad (~ -5, -5.5 offset); col connects to switch pad 1 (~ +2.54, -5.08)
+        # MX: diode pad (~ -5, -5.5) for rows, switch pad 1 (~ +2.54, -5.08) for cols (rough anchors).
+        # Choc v1: row at the diode cathode above pin 1 (~ +5, -7.5), col at switch pad 2 (0, -5.9).
         kx = k.pose.x + x_off
         ky = -k.pose.y + y_off
         kr = -k.pose.r
-        lx, ly = (-5.0, -5.5) if is_row else (2.54, -5.08)
+        if kb.switch == Keyboard.SWITCH_KAILH_PG1350:
+            lx, ly = (5.0, -7.5) if is_row else (0.0, -5.9)
+        else:
+            lx, ly = (-5.0, -5.5) if is_row else (2.54, -5.08)
         c, s = cos(radians(kr)), sin(radians(kr))
         return (kx + c * lx - s * ly, ky + s * lx + c * ly)
 

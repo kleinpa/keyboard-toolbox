@@ -4,13 +4,17 @@ import json
 from math import cos, radians, sin
 
 from kbtb.keyboard_pb2 import Keyboard
-from kbtb.layout import generate_placeholders
+from kbtb.layout import _unit_xy, generate_placeholders, switch_unit
 
 
-def _key_to_qmk_physical(key: Keyboard.Key, x_min: float, y_max: float, ku: float = 19.05) -> dict:
-    """Convert center-origin math coordinates (+y up, +r CCW) to QMK physical layout coords (+y down, +r CW around rx/ry top-left)."""
-    cx = (key.pose.x - x_min) / ku
-    cy = -(key.pose.y - y_max) / ku
+def _key_to_qmk_physical(key: Keyboard.Key, x_min: float, y_max: float, ku: float | tuple[float, float] = 19.05) -> dict:
+    """Convert center-origin math coordinates (+y up, +r CCW) to QMK physical layout coords (+y down, +r CW around rx/ry top-left).
+
+    ku is the key pitch in mm, or an (x, y) pair for non-square units such as Choc spacing.
+    """
+    ku_x, ku_y = _unit_xy(ku)
+    cx = (key.pose.x - x_min) / ku_x
+    cy = -(key.pose.y - y_max) / ku_y
     w = key.unit_width if key.unit_width > 0 else 1.0
     h = key.unit_height if key.unit_height > 0 else 1.0
     r_qmk = -key.pose.r
@@ -206,7 +210,7 @@ def make_qmk_info_dict(kb: Keyboard) -> dict:
         "rows": [pin_names[x] for x in rows],
     }
 
-    ku = 19.05
+    ku = switch_unit(kb.switch)
     x_min, _, _, y_max = generate_placeholders(kb.keys, keyboard_unit=ku).bounds
 
     def make_layout_entry(key: Keyboard.Key) -> dict:

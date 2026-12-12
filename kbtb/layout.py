@@ -8,6 +8,25 @@ import shapely.geometry
 
 from kbtb.keyboard_pb2 import Keyboard, Pose, Position
 
+# Key pitch (x, y) in mm for each switch family: MX/Alps use 19.05 mm units,
+# Kailh Choc v1 (PG1350) uses the tighter 18 x 17 mm "Choc spacing".
+SWITCH_UNITS = {
+    Keyboard.SWITCH_CHERRY_MX: (19.05, 19.05),
+    Keyboard.SWITCH_ALPS: (19.05, 19.05),
+    Keyboard.SWITCH_KAILH_PG1350: (18.0, 17.0),
+}
+
+
+def switch_unit(switch) -> tuple[float, float]:
+    """Return the (x, y) key pitch in mm for a Keyboard.SwitchCompatibility value."""
+    return SWITCH_UNITS.get(switch, (19.05, 19.05))
+
+
+def _unit_xy(keyboard_unit) -> tuple[float, float]:
+    if isinstance(keyboard_unit, (tuple, list)):
+        return float(keyboard_unit[0]), float(keyboard_unit[1])
+    return float(keyboard_unit), float(keyboard_unit)
+
 
 def pose(x, y, r=0):
     return shapely.geometry.multipoint.MultiPoint(
@@ -94,9 +113,12 @@ def group_by_row(keys):
 
 
 def generate_placeholders(keys, keyboard_unit=19.05):
+    """Key footprints as rectangles; keyboard_unit is a pitch in mm or an (x, y) pitch pair."""
+    unit_x, unit_y = _unit_xy(keyboard_unit)
+
     def placeholder(key):
-        width = keyboard_unit * key.unit_width
-        height = keyboard_unit * key.unit_height
+        width = unit_x * key.unit_width
+        height = unit_y * key.unit_height
         p = shapely.geometry.polygon.Polygon(
             [
                 (width / 2, height / 2),
@@ -111,9 +133,9 @@ def generate_placeholders(keys, keyboard_unit=19.05):
     return shapely.geometry.multipolygon.MultiPolygon([placeholder(key) for key in keys])
 
 
-def mirror_keys(keys, middle_space=0, only_flip=False):
+def mirror_keys(keys, middle_space=0, only_flip=False, keyboard_unit=19.05):
     keys = list(keys)
-    x_min, y_min, _, _ = generate_placeholders(keys).bounds
+    x_min, y_min, _, _ = generate_placeholders(keys, keyboard_unit).bounds
 
     for row in group_by_row(keys):
         full_row = []
@@ -143,15 +165,19 @@ def grid(
     pitch=19.05,
     arc_base_row=0,
     arc_base_col=2,
+    pitch_y=None,
 ):
+    """Place a key on a column/row grid; pitch_y defaults to pitch (square units)."""
+    if pitch_y is None:
+        pitch_y = pitch
     if arc_radius == 0:
-        return make_key(col * pitch + x_offset, row * pitch + y_offset)
+        return make_key(col * pitch + x_offset, row * pitch_y + y_offset)
 
     n = arc_base_col - col
-    geom = pose(arc_base_col * pitch + x_offset, row * pitch + y_offset)
+    geom = pose(arc_base_col * pitch + x_offset, row * pitch_y + y_offset)
     about = shapely.affinity.translate(
         geom.geoms[0],
-        yoff=-pitch / 2 - arc_radius - (row - arc_base_row) * pitch,
+        yoff=-pitch_y / 2 - arc_radius - (row - arc_base_row) * pitch_y,
     )
     geom = shapely.affinity.rotate(
         geom,

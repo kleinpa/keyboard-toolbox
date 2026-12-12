@@ -417,6 +417,27 @@ def mx_switch(pose: PcbPosition):
     )
 
 
+def choc_switch(pose: PcbPosition):
+    """Kailh Choc v1 (PG1350) low-profile switch, PCB-mount solder pins."""
+    return PcbComponent(
+        "com_github_kleinpa_keyboardtoolbox/kbtb/kicad_modules:SW_Kailh_Choc_V1_PCB",
+        "SW",
+        pose=pose,
+        value_visible=False,
+        reference_visible=False,
+        pins=["a", "b"],
+        teardrops=True,
+    )
+
+
+def switch_footprint(kb_switch, pose: PcbPosition):
+    if kb_switch == Keyboard.SWITCH_CHERRY_MX:
+        return mx_switch(pose)
+    if kb_switch == Keyboard.SWITCH_KAILH_PG1350:
+        return choc_switch(pose)
+    raise RuntimeError(f"unknown switch footprint: {kb_switch}")
+
+
 def mx_stabilizer(size: float, pose: PcbPosition):
     if 2.0 <= size < 3.0:
         mod = "Stab_Cherry_MX_2.00u_PCB"
@@ -851,6 +872,7 @@ def controller_rp2040(id: str, pose: PcbPosition):
 
 
 def mx_switch_set(id: str, pose: PcbPosition, key, i):
+    """One Cherry MX switch + its SOD-323 diode, with the pre-routed switch-to-diode trace."""
     del i
     cmp = PcbSection(id, {"a", "b", "switch-to-diode"})
     sw = mx_switch(pose.offset(r=key.switch_r))
@@ -882,6 +904,40 @@ def mx_switch_set(id: str, pose: PcbPosition, key, i):
         )
 
     return cmp
+
+
+# Kailh Choc v1 matrix cell (key-local, KiCad y-down):
+#   column  -> switch pin 2 (0, -5.9), routed on F.Cu
+#   switch pin 1 (5, -3.8) -> diode anode, short straight drop on B.Cu
+#   diode cathode -> row, routed on B.Cu (the controller side) along the top of the key
+# Current flows column -> switch -> diode -> row (same polarity as the MX cell).
+CHOC_DIODE_CENTER = (5.0, -6.45)  # far (row) pad stays >0.56 mm inside a key-hugging outline
+
+
+def choc_diode(pose: PcbPosition, sw_pad1: tuple[float, float]):
+    """Upright SOD-323 above switch pin 1, anode (pad 2) toward the switch."""
+    best = None
+    for r in (90, 270):
+        d = diode_sod323("4148", pose.offset(*CHOC_DIODE_CENTER, r, flip=True))
+        ax, ay = d.pad_xy(2)
+        dist = (ax - sw_pad1[0]) ** 2 + (ay - sw_pad1[1]) ** 2
+        if best is None or dist < best[0]:
+            best = (dist, d)
+    return best[1]
+
+
+def choc_switch_set(id: str, pose: PcbPosition, key):
+    cmp = PcbSection(id, {"a", "b", "switch-to-diode"})
+    sw = choc_switch(pose.offset(r=key.switch_r))
+    diode = choc_diode(pose, sw.pad_xy(1))
+    cmp = cmp.add(sw, {"a": "switch-to-diode", "b": "b"})
+    cmp = cmp.add(diode, {"a": "a", "b": "switch-to-diode"})  # pad 1 cathode -> row, pad 2 anode -> switch
+    sw_p1, d_anode = sw.pad_xy(1), diode.pad_xy(2)
+    cmp = cmp.trace("switch-to-diode", [sw_p1, d_anode], width=0.45, layer="B.Cu")
+    td_pts = make_teardrop_poly(sw_p1, (d_anode[0] - sw_p1[0], d_anode[1] - sw_p1[1]), pad_radius=1.0, trace_width=0.45)
+    if td_pts:
+        cmp = cmp.add(PcbCopperPoly("switch-to-diode", td_pts, layer="B.Cu"), {"switch-to-diode": "switch-to-diode"})
+    return cmp, sw, diode
 
 
 def generate_kicad_pcb_file(kb: Keyboard) -> bytes:
@@ -1008,11 +1064,17 @@ def generate_kicad_pcb_file(kb: Keyboard) -> bytes:
 
     fcu_net_pads: dict[str, list[tuple[float, float]]] = {}
     bcu_net_pads: dict[str, list[tuple[float, float]]] = {}
-    if kb.switch == Keyboard.SWITCH_CHERRY_MX:
+    if kb.switch in (Keyboard.SWITCH_CHERRY_MX, Keyboard.SWITCH_KAILH_PG1350):
         for i, key in enumerate(kb.keys):
             key_pose = scale(key.pose)
             low_sig = f"matrix-{key.controller_pin_low}"
             high_sig = f"matrix-{key.controller_pin_high}"
+            if kb.switch == Keyboard.SWITCH_KAILH_PG1350:
+                cell, sw, diode = choc_switch_set(f"switch-{i}", key_pose, key)
+                cmp = cmp.add(cell, {"a": low_sig, "b": high_sig})
+                fcu_net_pads.setdefault(high_sig, []).append(sw.pad_xy(2))   # columns on F.Cu
+                bcu_net_pads.setdefault(low_sig, []).append(diode.pad_xy(1))  # rows on B.Cu
+                continue
             cmp = cmp.add(
                 mx_switch_set(f"switch-{i}", key_pose, key, i),
                 {

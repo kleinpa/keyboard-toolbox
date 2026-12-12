@@ -201,8 +201,10 @@ def _extract_obstacles(board: Board) -> tuple[Any, list[Obstacle]]:
                 if has_b:
                     add_obs("B.Cu", eff_net, pgeom, obs_cls)
 
-            # Merge Cherry MX 3-pin NPTH mounting bar into a single switch_body keepout
-            if len(fp_npth_geoms) == 3:
+            # Merge Cherry MX 3-pin NPTH mounting bar into a single switch_body keepout.
+            # Kailh Choc keeps its holes separate: there is room for a trace between the
+            # centre hole and the side pegs, which keeps column traces straight.
+            if len(fp_npth_geoms) == 3 and "Kailh_Choc" not in str(item[1]):
                 hull = shapely.ops.unary_union(fp_npth_geoms).convex_hull
                 b = hull.bounds
                 if hypot(b[2] - b[0], b[3] - b[1]) <= 15.0:

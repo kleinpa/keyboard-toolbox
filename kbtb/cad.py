@@ -38,7 +38,7 @@ from build123d import (
 )
 
 from kbtb.keyboard_pb2 import Keyboard
-from kbtb.plate import stabilizer_offset_mm
+from kbtb.plate import stabilizer_offset_mm, switch_cutout_size
 
 
 def _outline_points(kb: Keyboard) -> list[tuple[float, float]]:
@@ -65,9 +65,12 @@ def _make_offset_outline_sketch(pts: list[tuple[float, float]], distance: float)
     return _make_outline_sketch([(float(x), float(y)) for x, y in coords])
 
 
-def _make_key_cutout_sketch(key: Keyboard.Key, padding: float, corner_radius: float = 0.3) -> Sketch:
-    size = 14.0 + 2.0 * padding
-    stab_s = stabilizer_offset_mm(key.stabilizer.size) if key.HasField("stabilizer") else None
+def _make_key_cutout_sketch(
+    key: Keyboard.Key, padding: float, corner_radius: float = 0.3, switch=Keyboard.SWITCH_CHERRY_MX
+) -> Sketch:
+    size = switch_cutout_size(switch) + 2.0 * padding
+    choc = switch == Keyboard.SWITCH_KAILH_PG1350
+    stab_s = stabilizer_offset_mm(key.stabilizer.size) if key.HasField("stabilizer") and not choc else None
 
     with BuildSketch() as local_sk:
         RectangleRounded(size, size, radius=corner_radius)
@@ -105,7 +108,7 @@ def build_plate_sketch(
 
         if cutouts:
             for key in kb.keys:
-                add(_make_key_cutout_sketch(key, padding=padding), mode=Mode.SUBTRACT)
+                add(_make_key_cutout_sketch(key, padding=padding, switch=kb.switch), mode=Mode.SUBTRACT)
 
         if mounting_holes and kb.hole_diameter > 0 and kb.hole_positions:
             with Locations(*[(h.x, h.y) for h in kb.hole_positions]):
