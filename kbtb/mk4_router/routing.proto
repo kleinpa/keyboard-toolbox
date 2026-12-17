@@ -64,8 +64,4 @@ message Routing {
     }
   }
   repeated Pass passes = 1;
-
-  // mm every trace's edge keeps from the mounting holes' edges (default 0.58). Raise it to
-  // keep traces out from under washers and standoffs, where the layout has the room.
-  optional double hole_clearance = 2;
 }

@@ -1,4 +1,4 @@
-"""Tests for controllers and the matrix pins chosen on them."""
+"""Tests for controllers, the matrix pins chosen on them, and mounting hardware."""
 
 import unittest
 
@@ -42,6 +42,23 @@ class ControllersTest(unittest.TestCase):
     def test_unknown_controller_is_an_error(self):
         with self.assertRaisesRegex(ValueError, "CONTROLLER_UNKNOWN"):
             generate_kicad_pcb_file(_numpad(Keyboard.CONTROLLER_UNKNOWN))
+
+
+class MountingTest(unittest.TestCase):
+    def test_standoffs_are_assembled_parts_in_place_of_holes(self):
+        kb = _numpad(Keyboard.CONTROLLER_PROMICRO)
+        kb.routing.SetInParent()
+        kb.hole_diameter = 2.4
+        kb.hole_positions.add(x=0, y=40)
+        self.assertEqual(generate_kicad_pcb_file(kb).decode().count("(gr_circle"), 1)
+
+        kb.mounting_hardware = Keyboard.MOUNTING_SMT_STANDOFF_M2_4MM
+        board = generate_kicad_pcb_file(kb).decode()
+        self.assertEqual(board.count("(gr_circle"), 0)
+        (standoff,) = [line for line in board.splitlines() if "Standoff_M2" in line]
+        self.assertIn('"B.Paste"', standoff)
+        self.assertIn('(net "ground")', standoff)
+        self.assertNotIn("exclude_from_bom", standoff)
 
 
 class MatrixPinsTest(unittest.TestCase):

@@ -104,6 +104,15 @@ message Keyboard {
   // Diameter of mounting holes in millimeters.
   double hole_diameter = 10002;
 
+  enum MountingHardware {
+    MOUNTING_NONE = 0;  // plain holes through the PCB
+
+    // M2 threaded standoffs, 4 mm tall, soldered to the PCB's underside by PCBA: the bottom
+    // plate screws onto them through its `hole_diameter` holes.
+    MOUNTING_SMT_STANDOFF_M2_4MM = 1;
+  }
+  MountingHardware mounting_hardware = 20;
+
   // Position of the info text on the PCB.
   Pose info_pose = 10;
 

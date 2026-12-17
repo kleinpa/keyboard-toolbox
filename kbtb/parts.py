@@ -41,6 +41,20 @@ def capacitor_0603(
     )
 
 
+def standoff_m2_4mm(pose: PcbPosition):
+    """A soldered M2 standoff, 4 mm tall. Its one pin is the metal body."""
+    return PcbComponent(
+        "keyboard_toolbox/kbtb/kicad_modules:Standoff_M2_D4.35mm_H4mm_SMT",
+        "H",
+        pose=pose,
+        value="M2x4mm standoff SMTWE2040MTJ",
+        reference_visible=False,
+        value_visible=False,
+        pins=["body"],
+        lcsc="C2928181",
+    )
+
+
 def crystal_3225(value: str, pose: PcbPosition, lcsc: str | None = None):
     return PcbComponent(
         "com_gitlab_kicad_libraries_kicad_footprints/Crystal.pretty:Crystal_SMD_3225-4Pin_3.2x2.5mm",

@@ -451,15 +451,12 @@ def route_keyboard(
     board = Board(outline, [section], holes)
     outline_poly, obstacles, copper = _extract_obstacles(board)
     builder = _PassBuilder(kb, board, cells, copper)
-    class_margins = dict(CLASS_MARGINS)
-    if kb.routing.HasField("hole_clearance"):
-        class_margins["mounting_hole"] = kb.routing.hole_clearance
     result = route(
         RoutingProblem(
             outline=outline_poly,
             obstacles=obstacles,
             passes=[builder.build(p) for p in passes],
-            class_margins=class_margins,
+            class_margins=CLASS_MARGINS,
             edge_margin=EDGE_MARGIN,
         )
     )

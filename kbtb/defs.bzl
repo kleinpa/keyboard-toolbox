@@ -87,13 +87,15 @@ def keyboard_layout(name, srcs = None, deps = [], **kwargs):
         **kwargs
     )
 
-def keyboard(name, layout, args = [], keymap = None, **kwargs):
+def keyboard(name, layout, args = [], toolchains = [], keymap = None, **kwargs):
     """A keyboard from a layout script: its spec, `<name>.spec.json` (`layout` run with
-    `args`), and everything `build_keyboard` makes from it, as `name`."""
+    `args`), and everything `build_keyboard` makes from it, as `name`. `args` may use make
+    variables that `toolchains` provide, such as a build setting's."""
     native.genrule(
         name = name + "_spec",
         outs = [name + ".spec.json"],
         cmd = "$(execpath {}) {} --output=\"$@\"".format(layout, " ".join(args)),
+        toolchains = toolchains,
         tools = [layout],
         visibility = kwargs.get("visibility"),
     )
