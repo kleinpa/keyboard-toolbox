@@ -176,6 +176,7 @@ class KeyboardToolboxArtifactsTest(unittest.TestCase):
             svg = f.read()
         self.assertIn("<svg", svg)
         self.assertIn("keymap", svg)
+        self.assertIn('class="outline"', svg)  # the board, drawn behind the keys
 
         split_svg_path = self._rloc("examples/unisplit42.svg")
         with open(split_svg_path, encoding="utf-8") as f:
