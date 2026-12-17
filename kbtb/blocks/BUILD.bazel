@@ -14,6 +14,6 @@ kicad_drc_test(
 
 kicad_drc_test(
     name = "usbc_legacy_block_drc_test",
-    allow_unconnected = True,  # ground joins through the board's pour
     src = "usbc_legacy.kicad_pcb",
+    allow_unconnected = True,  # ground joins through the board's pour
 )

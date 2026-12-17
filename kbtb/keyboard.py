@@ -1,45 +1,36 @@
-"""Helpers for serializing and loading keyboard.proto spec-json and binary data."""
+"""Reading and writing keyboard specs: keyboard.proto as JSON, binary or text."""
 
 import sys
+
 from google.protobuf import json_format, text_format
 
 from kbtb.keyboard_pb2 import Keyboard
 
 
 def save_keyboard(kb: Keyboard, output_path: str | None = None, format: str = "json") -> None:
+    """Write `kb` to `output_path`, or to stdout (text formats only)."""
     if format == "json":
-        payload = json_format.MessageToJson(kb, indent=2) + "\n"
-        if output_path:
-            with open(output_path, "w", encoding="utf-8") as fp:
-                fp.write(payload)
-        else:
-            sys.stdout.write(payload)
-    elif format == "bin":
-        if output_path:
-            with open(output_path, "wb") as fp:
-                fp.write(kb.SerializeToString())
-        else:
-            raise RuntimeError("will not write binary proto to stdout")
+        payload = (json_format.MessageToJson(kb, indent=2) + "\n").encode()
     elif format == "text":
-        payload = text_format.MessageToString(kb)
-        if output_path:
-            with open(output_path, "w", encoding="utf-8") as fp:
-                fp.write(payload)
-        else:
-            sys.stdout.write(payload)
+        payload = text_format.MessageToString(kb).encode()
+    elif format == "bin":
+        if not output_path:
+            raise ValueError("will not write binary proto to stdout")
+        payload = kb.SerializeToString()
     else:
-        raise RuntimeError(f"unknown format: {format}")
+        raise ValueError(f"unknown format: {format}")
+
+    if output_path:
+        with open(output_path, "wb") as f:
+            f.write(payload)
+    else:
+        sys.stdout.write(payload.decode())
 
 
 def load_keyboard(input_path: str) -> Keyboard:
-    with open(input_path, "rb") as fn:
-        raw = fn.read()
-
-    kb = Keyboard()
-    stripped = raw.lstrip()
-    if input_path.endswith(".json") or stripped.startswith(b"{"):
-        json_format.Parse(raw.decode("utf-8"), kb)
-        return kb
-
-    kb.ParseFromString(raw)
-    return kb
+    """Read a JSON or binary spec."""
+    with open(input_path, "rb") as f:
+        raw = f.read()
+    if input_path.endswith(".json") or raw.lstrip().startswith(b"{"):
+        return json_format.Parse(raw, Keyboard())
+    return Keyboard.FromString(raw)

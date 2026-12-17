@@ -9,11 +9,11 @@ Describe a board and its passes as a `RoutingProblem` (see `ir`) and `route` it:
 Passes hand off through `Port`s (where a net's copper ends). Geometry is in `geom`.
 """
 
-from kbtb.autorouter.ir import (
+from kbtb.mk4_router.autorouter.ir import (
     Chain,
     Connect,
-    FaninStyle,
     Fanin,
+    FaninStyle,
     NetEnd,
     Obstacle,
     Port,
@@ -28,9 +28,8 @@ from kbtb.autorouter.ir import (
     StubStyle,
     Trunks,
 )
-from kbtb.autorouter.router import make_teardrop_poly
-from kbtb.autorouter.run import route
-from kbtb.autorouter.verify import VerificationReport, sample_arc, verify_routing
+from kbtb.mk4_router.autorouter.run import route
+from kbtb.mk4_router.autorouter.verify import VerificationReport, sample_arc, verify_routing
 
 __all__ = [
     "Chain",
@@ -51,7 +50,6 @@ __all__ = [
     "StubStyle",
     "Trunks",
     "VerificationReport",
-    "make_teardrop_poly",
     "route",
     "sample_arc",
     "verify_routing",

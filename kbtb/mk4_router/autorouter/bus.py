@@ -17,11 +17,12 @@ sources, so both are pluggable:
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from math import atan2, cos, pi, sin
-from typing import Any, Callable, Sequence
+from typing import Any
 
-from kbtb.autorouter.geom import (
+from kbtb.mk4_router.autorouter.geom import (
     Arc,
     Path,
     Piece,
@@ -44,7 +45,7 @@ from kbtb.autorouter.geom import (
     turn_sweep,
     wrap,
 )
-from kbtb.autorouter.ir import Obstacle, Point2D, Port, RoutedArc, RoutedPoly, RoutedSegment, RoutingResult
+from kbtb.mk4_router.autorouter.ir import Obstacle, Point2D, Port, RoutedPoly, RoutedSegment, RoutingResult
 
 
 @dataclass(frozen=True)
@@ -222,7 +223,9 @@ def turn_shape(src: Port, heading: Point2D, R: float, straight: float) -> tuple[
     return Seg(src.point, A), Arc(C, R, atan2(A[1] - C[1], A[0] - C[0]), turn * pi / 180.0)
 
 
-def turn_ramp(src: Port, heading: Point2D, R: float, straight: float, width: float, taper_steps: int = 8) -> list[Piece]:
+def turn_ramp(
+    src: Port, heading: Point2D, R: float, straight: float, width: float, taper_steps: int = 8
+) -> list[Piece]:
     """`turn_shape` as pieces: the straight tapers from the source width to `width`."""
     seg, arc = turn_shape(src, heading, R, straight)
     return taper(Path([seg]), src.width, width, taper_steps) + [(arc, width)]

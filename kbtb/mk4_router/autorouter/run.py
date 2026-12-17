@@ -6,18 +6,31 @@ leaves `Port`s where its copper ends; a later pass names those as `NetEnd`s.
 
 from __future__ import annotations
 
+import dataclasses
 from math import hypot
 
-from kbtb.autorouter.bundle import route_bundle
-from kbtb.autorouter.bus import Keepin, Rules
-from kbtb.autorouter.fanin import _buses as fanin_buses, fan_out, route_fanin
-from kbtb.autorouter.geom import arrival_heading, unit
-from kbtb.autorouter.ir import Connect, Fanin, NetEnd, Obstacle, Pass, Port, Ribbon, RoutingProblem, RoutingResult, Stitch, Trunks
-from kbtb.autorouter.ribbon import route_ribbon
-from kbtb.autorouter.router import route_trunks
-from kbtb.autorouter.stitch import route_stitch
-from kbtb.autorouter.stubs import route_stubs
-import dataclasses
+from kbtb.mk4_router.autorouter.bundle import route_bundle
+from kbtb.mk4_router.autorouter.bus import Keepin, Rules
+from kbtb.mk4_router.autorouter.fanin import _buses as fanin_buses
+from kbtb.mk4_router.autorouter.fanin import fan_out, route_fanin
+from kbtb.mk4_router.autorouter.geom import arrival_heading, unit
+from kbtb.mk4_router.autorouter.ir import (
+    Connect,
+    Fanin,
+    NetEnd,
+    Obstacle,
+    Pass,
+    Port,
+    Ribbon,
+    RoutingProblem,
+    RoutingResult,
+    Stitch,
+    Trunks,
+)
+from kbtb.mk4_router.autorouter.ribbon import route_ribbon
+from kbtb.mk4_router.autorouter.router import route_trunks
+from kbtb.mk4_router.autorouter.stitch import route_stitch
+from kbtb.mk4_router.autorouter.stubs import route_stubs
 
 
 def route(problem: RoutingProblem) -> RoutingResult:
@@ -32,7 +45,9 @@ def route(problem: RoutingProblem) -> RoutingResult:
     return out
 
 
-def _run(p: Pass, problem: RoutingProblem, keepin: Keepin, obstacles: list[Obstacle], done: RoutingResult) -> RoutingResult:
+def _run(
+    p: Pass, problem: RoutingProblem, keepin: Keepin, obstacles: list[Obstacle], done: RoutingResult
+) -> RoutingResult:
     if isinstance(p, Ribbon):
         return route_ribbon(p, keepin, obstacles, problem.class_margins)
     if isinstance(p, Trunks):
@@ -46,7 +61,9 @@ def _run(p: Pass, problem: RoutingProblem, keepin: Keepin, obstacles: list[Obsta
     raise TypeError(f"unknown pass: {p!r}")
 
 
-def _fanin(p: Fanin, problem: RoutingProblem, keepin: Keepin, obstacles: list[Obstacle], done: RoutingResult) -> RoutingResult:
+def _fanin(
+    p: Fanin, problem: RoutingProblem, keepin: Keepin, obstacles: list[Obstacle], done: RoutingResult
+) -> RoutingResult:
     pins = {pin.net: pin for pin in p.pins}
     res = RoutingResult()
     starts: list[Port] = []
@@ -62,7 +79,9 @@ def _fanin(p: Fanin, problem: RoutingProblem, keepin: Keepin, obstacles: list[Ob
             continue
         if st.heading is None:
             pin = pins[st.net].point
-            prefer[st.net] = arrival_heading(done.prims, st.net, st.point) or unit((pin[0] - st.point[0], pin[1] - st.point[1]))
+            prefer[st.net] = arrival_heading(done.prims, st.net, st.point) or unit(
+                (pin[0] - st.point[0], pin[1] - st.point[1])
+            )
         starts.append(st)
 
     # In the pins' order, not a set's: the output must not depend on string hashing.
@@ -76,14 +95,21 @@ def _fanin(p: Fanin, problem: RoutingProblem, keepin: Keepin, obstacles: list[Ob
         rules = Rules(problem.class_margins, style.gap_at)
         units = [[s.net for s in g] for g in fanin_buses(starts, targets, style) if len(g) > 1]
         aims = {s.net: s.point for s in starts}
-        out, spread = fan_out(list(targets.values()), units, width, width + style.gap_wide, avoid, keepin, rules, style, aims)
+        out, spread = fan_out(
+            list(targets.values()), units, width, width + style.gap_wide, avoid, keepin, rules, style, aims
+        )
         res.merge(out)
         avoid += out.copper
         targets.update(spread)
         style = dataclasses.replace(style, width_end=width, gap=style.gap_wide, escape=0.0)
     fanned, failed = route_fanin(
-        [s for s in starts if s.net in routable], targets, avoid, keepin,
-        problem.class_margins, prefer=prefer, style=style,
+        [s for s in starts if s.net in routable],
+        targets,
+        avoid,
+        keepin,
+        problem.class_margins,
+        prefer=prefer,
+        style=style,
     )
     res.merge(fanned)
     rest = failed + [s for s in starts if s.net not in routable]
@@ -91,8 +117,12 @@ def _fanin(p: Fanin, problem: RoutingProblem, keepin: Keepin, obstacles: list[Ob
     if rest:
         res.merge(
             route_stubs(
-                rest, {n: pin.point for n, pin in targets.items()}, [*avoid, *fanned.copper], keepin,
-                problem.class_margins, style=p.stubs,
+                rest,
+                {n: pin.point for n, pin in targets.items()},
+                [*avoid, *fanned.copper],
+                keepin,
+                problem.class_margins,
+                style=p.stubs,
             )
         )
     return res

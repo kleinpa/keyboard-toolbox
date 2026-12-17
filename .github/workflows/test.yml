@@ -7,13 +7,30 @@ on:
   pull_request:
 
 jobs:
-  test:
+  lint:
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/ruff-action@v3
+      - run: ruff format --check
+
+  test:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: keyboard-toolbox
+    steps:
       - name: Install KiCad
+        working-directory: .
         run: |
-          sudo add-apt-repository ppa:kicad/kicad-8.0-releases -y
+          sudo add-apt-repository ppa:kicad/kicad-10.0-releases -y
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends kicad
       - uses: actions/checkout@v4
+        with:
+          path: keyboard-toolbox
+      - uses: actions/checkout@v4  # MODULE.bazel expects it alongside
+        with:
+          repository: kleinpa/rules_kicad
+          path: rules_kicad
       - run: bazel test //...

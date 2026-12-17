@@ -1,6 +1,7 @@
 absl-py
 bazel-runfiles
 build123d
+ezdxf
 keymap-drawer
 protobuf
 sexpdata

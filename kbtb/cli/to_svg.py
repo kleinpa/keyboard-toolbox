@@ -1,4 +1,4 @@
-"""Generate layout/keymap SVG diagrams via keymap-drawer."""
+"""Generate a layout or keymap diagram from a keyboard spec, via keymap-drawer."""
 
 from absl import app, flags
 
@@ -6,26 +6,19 @@ from kbtb.keyboard import load_keyboard
 from kbtb.keymap_svg import keyboard_to_keymap_svg
 
 FLAGS = flags.FLAGS
-flags.DEFINE_string("input", "", "Input keyboard spec path.")
-flags.DEFINE_string("output", "", "Output SVG path.")
-flags.DEFINE_string("keymap", "", "Optional keymap-drawer YAML path.")
-flags.DEFINE_enum("format", "svg", ["svg"], "Type of output to generate.")
+flags.DEFINE_string("input", None, "Input keyboard spec path.", required=True)
+flags.DEFINE_string("output", None, "Output SVG path.", required=True)
+flags.DEFINE_string("keymap", None, "Optional keymap-drawer YAML path.")
 
 
 def main(argv):
     del argv
-    kb = load_keyboard(FLAGS.input)
-    keymap_text = None
+    keymap = None
     if FLAGS.keymap:
-        with open(FLAGS.keymap, "r", encoding="utf-8") as kf:
-            keymap_text = kf.read()
-
-    if FLAGS.format == "svg":
-        svg_text = keyboard_to_keymap_svg(kb, keymap_yaml_text=keymap_text)
-        with open(FLAGS.output, "w", encoding="utf-8") as output:
-            output.write(svg_text)
-    else:
-        raise ValueError("unknown --format value")
+        with open(FLAGS.keymap, encoding="utf-8") as f:
+            keymap = f.read()
+    with open(FLAGS.output, "w", encoding="utf-8") as output:
+        output.write(keyboard_to_keymap_svg(load_keyboard(FLAGS.input), keymap_yaml_text=keymap))
 
 
 if __name__ == "__main__":

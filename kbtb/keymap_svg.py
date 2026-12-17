@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from io import BytesIO, StringIO
 import json
+from io import BytesIO, StringIO
 
 import yaml
 from keymap_drawer.config import Config, DrawConfig
@@ -23,17 +23,11 @@ def keyboard_to_keymap_svg(kb: Keyboard, keymap_yaml_text: str | None = None) ->
     if keymap_yaml_text:
         km_data = yaml.safe_load(keymap_yaml_text) or {}
         if custom_cfg := km_data.get("draw_config"):
-            cfg.draw_config = DrawConfig.model_validate(
-                cfg.draw_config.model_dump() | custom_cfg
-            )
+            cfg.draw_config = DrawConfig.model_validate(cfg.draw_config.model_dump() | custom_cfg)
         layers = km_data.get("layers", {})
         combos = km_data.get("combos", [])
     else:
-        sequence = (
-            list(kb.qmk.layout_sequence)
-            if kb.qmk.layout_sequence
-            else list(range(len(qmk_keys)))
-        )
+        sequence = list(kb.qmk.layout_sequence) if kb.qmk.layout_sequence else list(range(len(qmk_keys)))
         layers = {
             kb.name or "layout": [str(idx) for idx in sequence],
         }

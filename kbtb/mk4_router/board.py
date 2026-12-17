@@ -1,21 +1,29 @@
-"""Keyboard-toolbox adapter bridging `Board`/`PcbSection` to `kbtb.autorouter`."""
+"""Keyboard-toolbox adapter bridging `Board`/`PcbSection` to `kbtb.mk4_router.autorouter`."""
 
 from __future__ import annotations
 
 import dataclasses
 import sys
 from collections.abc import Sequence
-from math import cos, hypot, radians, sin
+from math import hypot
 from typing import Any
 
 import shapely.affinity
 import shapely.geometry
 import shapely.ops
 
-from kbtb.autorouter import (
+from kbtb.board_frame import board_frame
+from kbtb.keyboard_pb2 import Keyboard
+from kbtb.kicad import Board, PcbArc, PcbCopperPoly, PcbSection, PcbTrace, PcbVia
+from kbtb.kicad.place import to_board
+from kbtb.kicad.read import PlacedPad, footprint_pads
+from kbtb.kicad.sexp import sym_str
+from kbtb.matrix import controller_matrix_pads, matrix_net_anchors
+from kbtb.mk4_router.autorouter import (
     Chain,
     Connect,
     Fanin,
+    FaninStyle,
     NetEnd,
     Obstacle,
     Port,
@@ -26,22 +34,42 @@ from kbtb.autorouter import (
     route,
     sample_arc,
 )
-from kbtb.autorouter.ir import FaninStyle, Point2D
-from kbtb.kicad import Board, PcbArc, PcbCopperPoly, PcbSection, PcbTrace, PcbVia, _sym_str
-from kbtb.switches import footprint_holes_separate
+from kbtb.mk4_router.autorouter.ir import Pass, Point2D
+from kbtb.mk4_router.passes import routing_passes
+from kbtb.mk4_router.ribbons import ribbon_ends, ribbon_frame
+from kbtb.mk4_router.routing_pb2 import Routing
+from kbtb.switches import SwitchCell, footprint_holes_separate
+
+TRACE_WIDTH = 0.55  # mm, matrix and USB traces away from the controller
+TRACE_GAP = 0.28
+MAX_HOP = 36.0  # mm: key pads further apart than this are left for the fan-in to join
+
+# Clearance (mm) a trace's edge keeps from each kind of obstacle.
+CLASS_MARGINS = {
+    "mounting_hole": 0.58,
+    "switch_body": 0.34,
+    "hole": 0.32,
+    "pad": 0.28,
+    "copper": 0.28,
+}
+EDGE_MARGIN = 0.56
 
 
 def _fields(node: list[Any]) -> dict[str, list[Any]]:
     """An S-expression node's child lists by tag (the last of each tag wins)."""
-    return {_sym_str(c[0]): c for c in node[1:] if isinstance(c, list) and c}
+    return {sym_str(c[0]): c for c in node[1:] if isinstance(c, list) and c}
 
 
 @dataclasses.dataclass
 class _Copper:
     """A board's copper items by kind, as `_net_pieces` needs them."""
 
-    tracks: list[tuple[str, str, list[Point2D], float]] = dataclasses.field(default_factory=list)  # net, layer, points, width
-    pads: list[tuple[str, str, Point2D, Any, Point2D]] = dataclasses.field(default_factory=list)  # net, layer, centre, shape, part centre
+    tracks: list[tuple[str, str, list[Point2D], float]] = dataclasses.field(
+        default_factory=list
+    )  # net, layer, points, width
+    pads: list[tuple[str, str, Point2D, Any, Point2D]] = dataclasses.field(
+        default_factory=list
+    )  # net, layer, centre, shape, part centre
     vias: list[tuple[str, Any]] = dataclasses.field(default_factory=list)  # net, shape
 
 
@@ -64,23 +92,23 @@ def _extract_obstacles(board: Board) -> tuple[Any, list[Obstacle], _Copper]:
             obstacles.append(Obstacle(layer, net, geom, obs_class, geom.bounds))
 
     for item in tree[1:]:
-        if isinstance(item, list) and len(item) >= 3 and _sym_str(item[0]) == "net":
-            net_id_to_name[int(_sym_str(item[1]))] = str(item[2])
+        if isinstance(item, list) and len(item) >= 3 and sym_str(item[0]) == "net":
+            net_id_to_name[int(sym_str(item[1]))] = str(item[2])
 
     for item in tree[1:]:
         if not (isinstance(item, list) and item):
             continue
-        tag = _sym_str(item[0])
+        tag = sym_str(item[0])
 
         f = _fields(item)
 
         def num(key: str, i: int = 1) -> float:
-            return float(_sym_str(f[key][i])) if key in f else 0.0
+            return float(sym_str(f[key][i])) if key in f else 0.0
 
         def xy(key: str) -> tuple[float, float]:
             return (num(key, 1), num(key, 2))
 
-        layer = _sym_str(f["layer"][1]) if "layer" in f else ""
+        layer = sym_str(f["layer"][1]) if "layer" in f else ""
         net_name = net_of(f["net"]) if "net" in f else ""
 
         if tag == "gr_circle":
@@ -106,75 +134,33 @@ def _extract_obstacles(board: Board) -> tuple[Any, list[Obstacle], _Copper]:
                 copper.tracks.append((net_name, layer, pts, num("width")))
 
         elif tag == "footprint":
-            fx, fy = xy("at")
-            try:
-                frot = num("at", 3) if len(f.get("at", ())) >= 4 else 0.0
-            except ValueError:
-                frot = 0.0
-            ca, sa = cos(radians(frot)), sin(radians(frot))
             fp_npth_geoms: list[Any] = []
-
-            for c in item[1:]:
-                if not (isinstance(c, list) and len(c) >= 4 and _sym_str(c[0]) == "pad"):
-                    continue
-                pad_type = _sym_str(c[2])
-                pad_shape = _sym_str(c[3])
-                lx = ly = sx = sy = drill_d = 0.0
-                pad_rot = frot
-                pad_layers: list[str] = []
-                pad_net = ""
-
-                for sub in c[4:]:
-                    if not (isinstance(sub, list) and sub):
-                        continue
-                    st = _sym_str(sub[0])
-                    if st == "at":
-                        lx, ly = float(_sym_str(sub[1])), float(_sym_str(sub[2]))
-                        if len(sub) >= 4:
-                            try:
-                                pad_rot = float(_sym_str(sub[3]))
-                            except ValueError:
-                                pass
-                    elif st == "size":
-                        sx, sy = float(_sym_str(sub[1])), float(_sym_str(sub[2]))
-                    elif st == "layers":
-                        pad_layers = [_sym_str(x) for x in sub[1:]]
-                    elif st == "net" and len(sub) >= 2:
-                        pad_net = net_of(sub)
-                    elif st == "drill":
-                        for tok in sub[1:]:
-                            try:
-                                drill_d = max(drill_d, float(_sym_str(tok)))
-                            except ValueError:
-                                pass
-
-                wx = fx + ca * lx + sa * ly
-                wy = fy - sa * lx + ca * ly
-                is_hole = pad_type in ("thru_hole", "np_thru_hole")
-                eff_sx, eff_sy = max(sx, drill_d), max(sy, drill_d)
+            for pad in footprint_pads(item, net_of):
+                (wx, wy), (eff_sx, eff_sy) = pad.xy, pad.size
+                is_hole = pad.kind in ("thru_hole", "np_thru_hole")
                 if eff_sx <= 0 or eff_sy <= 0:
                     continue
 
-                if pad_shape == "circle":
+                if pad.shape == "circle":
                     pgeom = shapely.geometry.Point(wx, wy).buffer(max(eff_sx, eff_sy) / 2.0, quad_segs=6)
                 else:
                     rect = shapely.geometry.box(-eff_sx / 2.0, -eff_sy / 2.0, eff_sx / 2.0, eff_sy / 2.0)
-                    rect = shapely.affinity.rotate(rect, -pad_rot, origin=(0.0, 0.0))
+                    rect = shapely.affinity.rotate(rect, -pad.angle, origin=(0.0, 0.0))
                     pgeom = shapely.affinity.translate(rect, xoff=wx, yoff=wy)
 
-                if pad_type == "np_thru_hole":
+                if pad.kind == "np_thru_hole":
                     fp_npth_geoms.append(pgeom)
 
-                has_f = is_hole or "F.Cu" in pad_layers or "*.Cu" in pad_layers
-                has_b = is_hole or "B.Cu" in pad_layers or "*.Cu" in pad_layers
+                has_f = is_hole or "F.Cu" in pad.layers or "*.Cu" in pad.layers
+                has_b = is_hole or "B.Cu" in pad.layers or "*.Cu" in pad.layers
                 obs_cls = "hole" if is_hole else "pad"
-                eff_net = "" if pad_type == "np_thru_hole" else pad_net
+                eff_net = "" if pad.kind == "np_thru_hole" else pad.net
                 if has_f:
                     add_obs("F.Cu", eff_net, pgeom, obs_cls)
                 if has_b:
                     add_obs("B.Cu", eff_net, pgeom, obs_cls)
                 if eff_net and (has_f or has_b):
-                    copper.pads.append((eff_net, "B.Cu" if has_b else "F.Cu", (wx, wy), pgeom, (fx, fy)))
+                    copper.pads.append((eff_net, "B.Cu" if has_b else "F.Cu", (wx, wy), pgeom, pad.part_xy))
 
             # Merge a switch's 3-hole NPTH mounting bar into a single switch_body keepout,
             # unless its profile leaves room for traces between the holes.
@@ -328,173 +314,167 @@ def _decompose_pads_to_chains(
     return chains
 
 
-@dataclasses.dataclass(frozen=True)
-class ConnectNets:
-    """Join each of `nets` (local signals) where the placed blocks leave it in two pieces,
-    one piece's port to the other's (see `_net_pieces`)."""
-
-    nets: tuple[str, ...]
-
-
-@dataclasses.dataclass(frozen=True)
-class MatrixTrunks:
-    """Join each matrix net's key pads, pad to pad."""
+def _outward(pad: PlacedPad) -> Point2D | None:
+    """The way a trace leaves an SMD pad: straight out of the package, along the pad's
+    main axis from the part's centre. None for a through-hole pad (left any way)."""
+    if pad.kind != "smd":
+        return None
+    lx, ly = pad.local
+    o = (1.0 if lx > 0 else -1.0, 0.0) if abs(lx) >= abs(ly) else (0.0, 1.0 if ly > 0 else -1.0)
+    tip = to_board(*pad.part_xy, pad.part_angle, lx + o[0], ly + o[1])
+    return (tip[0] - pad.xy[0], tip[1] - pad.xy[1])
 
 
-@dataclasses.dataclass(frozen=True)
-class ControllerFanin:
-    """Carry each matrix net on into its controller pin. `stubs`: local signal -> (where
-    its matrix copper heads for the controller, (its pin, the way out of that pin or None)).
-    A net a ribbon carries starts from the ribbon's end; any other from its pad nearest
-    that point (left whichever way suits)."""
+class _PassBuilder:
+    """Translates a keyboard's routing passes, in order, into the autorouter's."""
 
-    stubs: dict[str, tuple[Point2D, tuple[Point2D, Point2D | None]]]
-    style: FaninStyle = FaninStyle()
+    def __init__(self, kb: Keyboard, board: Board, cells: Sequence[SwitchCell], copper: _Copper) -> None:
+        self.kb = kb
+        self.board = board
+        self.cells = cells
+        self.copper = copper
+        self.signals: dict[str, str] = {}  # full net name -> local signal, for nets routed
+        self.ribbon_nets: set[str] = set()
+        # Local signal -> its key pads, by the layer its trunk runs on.
+        self.net_pads: dict[str, dict[str, list[Point2D]]] = {"F.Cu": {}, "B.Cu": {}}
+        for key, cell in zip(kb.keys, cells):
+            for pin, pad in ((key.controller_pin_low, cell.row), (key.controller_pin_high, cell.col)):
+                self.net_pads[pad.layer].setdefault(f"matrix-{pin}", []).append(pad.xy)
 
-
-@dataclasses.dataclass(frozen=True)
-class StitchVias:
-    """Ground vias where they fit (see `Stitch`): into each walled-off pocket of the pour,
-    and fences along the board edge and beside the copper laid for `fence_nets` (local
-    signals). A pitch of 0 leaves that fence out."""
-
-    fence_nets: tuple[str, ...] = ()
-    edge_pitch: float = 8.0
-    fence_pitch: float = 4.0
-
-
-BoardPass = ConnectNets | Ribbon | MatrixTrunks | ControllerFanin | StitchVias
-
-
-def route_board(
-    root_section: PcbSection,
-    outline: Any,
-    holes: list[Any],
-    fcu_net_pads: dict[str, list[tuple[float, float]]],
-    bcu_net_pads: dict[str, list[tuple[float, float]]],
-    passes: Sequence[BoardPass],
-    max_hop_mm: float = 36.0,
-    trace_width: float = 0.55,
-    style: str = "vintage",
-) -> PcbSection:
-    """Route `passes` in order (each around the copper of those before) and attach the
-    copper. A `Ribbon`'s nets are local signals; it carries columns beneath keys."""
-    board = Board(outline, [root_section], holes)
-    outline_poly, obstacles, copper = _extract_obstacles(board)
-    class_margins = {
-        "mounting_hole": 0.58,
-        "switch_body": 0.34,
-        "hole": 0.32,
-        "pad": 0.28,
-        "copper": 0.28,
-    }
-    edge_margin = 0.56
-
-    full_to_local: dict[str, str] = {}
-
-    def full_net(signal_name: str) -> str:
-        net = f"board/item-0/{root_section.id}/{signal_name}"
-        full_to_local[net] = signal_name
+    def net(self, signal: str) -> str:
+        net = self.board.net_of(0, signal)
+        self.signals[net] = signal
         return net
 
-    is_vintage = style == "vintage"
+    def build(self, p: Routing.Pass) -> Pass:
+        kind = p.WhichOneof("kind")
+        if kind is None:
+            raise ValueError("a routing pass sets no kind")
+        return getattr(self, kind)(getattr(p, kind))
 
-    def trunks() -> Trunks:
-        chains: list[Chain] = []
-        for layer, net_pads, teardrops in [
-            ("F.Cu", fcu_net_pads, is_vintage),
-            ("B.Cu", bcu_net_pads, False),
-        ]:
-            for signal_name in sorted(net_pads.keys()):
-                for pad_seq in _decompose_pads_to_chains(net_pads[signal_name], max_hop_mm=max_hop_mm):
-                    chains.append(
-                        Chain(
-                            net=full_net(signal_name),
-                            pads=pad_seq,
-                            layer=layer,
-                            width=trace_width,
-                            spacing=0.28,
-                            through_pad_180=is_vintage,
-                            teardrops=teardrops,
-                            pad_radius=1.1,
-                        )
-                    )
-        return Trunks(chains)
+    def connect(self, p: Routing.Connect) -> Connect:
+        return Connect(_connections(self.copper, [self.net(signal) for signal in p.nets]))
 
-    def fanin(p: ControllerFanin, ribbon_nets: set[str]) -> Fanin:
-        # From wherever each net's matrix copper ends: a ribbon end, or the net's pad
-        # nearest its anchor (a bare pad, left the way that suits).
+    def ribbon(self, p: Routing.Ribbon) -> Ribbon:
+        """Parallel lanes beneath a row of keys, each column joining from its key's pad."""
+        layer = "B.Cu"
+        to_board_pose = board_frame(self.kb).pose
+        frame = ribbon_frame([to_board_pose(self.kb.keys[i].pose) for i in p.keys], p)
+        sources = []
+        for i in p.keys:
+            pad = self.cells[i].col
+            if pad.layer != layer and not pad.through_hole:
+                raise ValueError(f"ribbon on {layer}: key {i}'s column pad is on {pad.layer} only")
+            net = self.net(f"matrix-{self.kb.keys[i].controller_pin_high}")
+            self.ribbon_nets.add(net)
+            sources.append(Port(net, pad.xy, None, layer, TRACE_WIDTH))
+        return Ribbon(
+            sources=sources,
+            start=frame.start,
+            start_down=frame.start_down,
+            end=frame.end,
+            end_dir=frame.end_dir,
+            end_down=frame.end_down,
+            walls=[shapely.geometry.Polygon(w) for w in frame.walls],
+            layer=layer,
+            lane_pitch=frame.lane_pitch,
+        )
+
+    def trunks(self, p: Routing.Trunks) -> Trunks:
+        del p
+        return Trunks(
+            [
+                Chain(
+                    net=self.net(signal),
+                    pads=pads,
+                    layer=layer,
+                    width=TRACE_WIDTH,
+                    spacing=TRACE_GAP,
+                    through_pad_180=True,
+                    teardrops=layer == "F.Cu",  # where trunks meet the switches' through-hole pads
+                    pad_radius=1.1,
+                )
+                for layer, net_pads in self.net_pads.items()
+                for signal in sorted(net_pads)
+                for pads in _decompose_pads_to_chains(net_pads[signal], max_hop_mm=MAX_HOP)
+            ]
+        )
+
+    def fanin(self, p: Routing.Fanin) -> Fanin:
+        """Each net from where its matrix copper ends (a ribbon's end, or its key pad nearest
+        its anchor, left whichever way suits) to its controller pin."""
+        rows, cols = matrix_net_anchors(self.kb, ribbon_ends(self.kb))
+        anchors = {f"matrix-{n}": (xy, n) for n, xy in {**rows, **cols}.items()}
+        controller_pads = controller_matrix_pads(self.kb)
         starts: list[Port | NetEnd] = []
         pins: list[Port] = []
-        for sig, (anchor, (pin, out)) in sorted(p.stubs.items()):
-            net = full_net(sig)
-            pins.append(Port(net, pin, out, "B.Cu", 0.2))
-            if net in ribbon_nets:
-                starts.append(NetEnd(net, anchor, trace_width))
+        for signal, (anchor, gpio) in sorted(anchors.items()):
+            net = self.net(signal)
+            pad = controller_pads[gpio]
+            pins.append(Port(net, pad.xy, _outward(pad), "B.Cu", 0.2))
+            if net in self.ribbon_nets:
+                starts.append(NetEnd(net, anchor, TRACE_WIDTH))
                 continue
-            cands = [(q, "F.Cu") for q in fcu_net_pads.get(sig, [])] + [(q, "B.Cu") for q in bcu_net_pads.get(sig, [])]
-            if cands:
-                pt, layer = min(cands, key=lambda c: hypot(c[0][0] - anchor[0], c[0][1] - anchor[1]))
-                starts.append(Port(net, pt, None, layer, trace_width))
-        return Fanin(starts, pins, style=p.style)
+            candidates = [(xy, layer) for layer, net_pads in self.net_pads.items() for xy in net_pads.get(signal, [])]
+            if candidates:
+                xy, layer = min(candidates, key=lambda c: hypot(c[0][0] - anchor[0], c[0][1] - anchor[1]))
+                starts.append(Port(net, xy, None, layer, TRACE_WIDTH))
+        style = FaninStyle()
+        if p.HasField("spread"):
+            style = dataclasses.replace(style, spread=p.spread)
+        if p.fan_angle:
+            style = dataclasses.replace(style, fan_angle=p.fan_angle)
+        return Fanin(starts, pins, style=style)
 
-    ir_passes: list = []
-    for p in passes:
-        if isinstance(p, ConnectNets):
-            pairs = _connections(copper, [full_net(sig) for sig in p.nets])
-            if pairs:
-                ir_passes.append(Connect(pairs))
-        elif isinstance(p, Ribbon):
-            ir_passes.append(dataclasses.replace(p, sources=[dataclasses.replace(t, net=full_net(t.net)) for t in p.sources]))
-        elif isinstance(p, MatrixTrunks):
-            ir_passes.append(trunks())
-        elif isinstance(p, ControllerFanin):
-            ribbon_nets = {t.net for rb in ir_passes if isinstance(rb, Ribbon) for t in rb.sources}
-            ir_passes.append(fanin(p, ribbon_nets))
-        elif isinstance(p, StitchVias):
-            ir_passes.append(
-                Stitch(
-                    net=board.fill_name or "ground",
-                    fence_nets=[full_net(sig) for sig in p.fence_nets],
-                    edge_pitch=p.edge_pitch,
-                    fence_pitch=p.fence_pitch,
-                )
-            )
-        else:
-            raise TypeError(f"unknown pass: {p!r}")
+    def stitch(self, p: Routing.Stitch) -> Stitch:
+        return Stitch(
+            net=self.board.fill_name or "ground",
+            fence_nets=[self.net(signal) for signal in p.fence_nets],
+            edge_pitch=p.edge_pitch if p.HasField("edge_pitch") else 8.0,
+            fence_pitch=p.fence_pitch if p.HasField("fence_pitch") else 4.0,
+        )
 
+
+def route_keyboard(
+    kb: Keyboard,
+    section: PcbSection,
+    outline: Any,
+    holes: list[Any],
+    cells: Sequence[SwitchCell],
+) -> PcbSection:
+    """`section`, the placed board (its switches' `cells` in `kb.keys` order), with the
+    copper `kb.routing` asks for. What cannot be routed is reported and left out."""
+    passes = routing_passes(kb)
+    if not passes:
+        return section
+
+    board = Board(outline, [section], holes)
+    outline_poly, obstacles, copper = _extract_obstacles(board)
+    builder = _PassBuilder(kb, board, cells, copper)
+    class_margins = dict(CLASS_MARGINS)
+    if kb.routing.HasField("hole_clearance"):
+        class_margins["mounting_hole"] = kb.routing.hole_clearance
     result = route(
         RoutingProblem(
             outline=outline_poly,
             obstacles=obstacles,
-            passes=ir_passes,
+            passes=[builder.build(p) for p in passes],
             class_margins=class_margins,
-            edge_margin=edge_margin,
+            edge_margin=EDGE_MARGIN,
         )
     )
-    for problem_text in result.problems:
-        print(f"WARNING: {problem_text}", file=sys.stderr)
+    for problem in result.problems:
+        print(f"WARNING: {problem}", file=sys.stderr)
 
-    routed_section = root_section
+    def signal(net: str) -> str:
+        return builder.signals.get(net, net)
+
     for seg in result.segments:
-        sig = full_to_local[seg.net]
-        routed_section = routed_section.add(
-            PcbTrace(sig, [seg.start, seg.end], width=seg.width, layer=seg.layer),
-            {sig: sig},
-        )
+        section = section.add(PcbTrace(signal(seg.net), [seg.start, seg.end], width=seg.width, layer=seg.layer))
     for arc in result.arcs:
-        sig = full_to_local[arc.net]
-        routed_section = routed_section.add(
-            PcbArc(sig, arc.start, arc.mid, arc.end, width=arc.width, layer=arc.layer),
-            {sig: sig},
-        )
+        section = section.add(PcbArc(signal(arc.net), arc.start, arc.mid, arc.end, width=arc.width, layer=arc.layer))
     for poly in result.polys:
-        sig = full_to_local[poly.net]
-        routed_section = routed_section.add(
-            PcbCopperPoly(sig, poly.points, layer=poly.layer),
-            {sig: sig},
-        )
+        section = section.add(PcbCopperPoly(signal(poly.net), poly.points, layer=poly.layer))
     for via in result.vias:
-        sig = full_to_local.get(via.net, via.net)
-        routed_section = routed_section.add(PcbVia(sig, via.point, size=via.size, drill=via.drill), {sig: sig})
-    return routed_section
+        section = section.add(PcbVia(signal(via.net), via.point, size=via.size, drill=via.drill))
+    return section

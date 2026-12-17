@@ -18,8 +18,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from math import hypot
 
-from kbtb.autorouter.bus import Keepin, Rules
-from kbtb.autorouter.geom import (
+from kbtb.mk4_router.autorouter.bus import Keepin, Rules
+from kbtb.mk4_router.autorouter.geom import (
     Path,
     Piece,
     Seg,
@@ -31,8 +31,8 @@ from kbtb.autorouter.geom import (
     to_routed,
     turn_sweep,
 )
-from kbtb.autorouter.ir import FaninStyle, Obstacle, Point2D, Port, RoutedSegment, RoutingResult
-from kbtb.autorouter.stubs import s_profile
+from kbtb.mk4_router.autorouter.ir import FaninStyle, Obstacle, Point2D, Port, RoutedSegment, RoutingResult
+from kbtb.mk4_router.autorouter.stubs import s_profile
 
 
 def _at(t: Point2D, station: float, lateral: float) -> Point2D:
@@ -45,7 +45,9 @@ def _same(a: Point2D, b: Point2D) -> bool:
     return dot(a, b) > 0.99996
 
 
-def _squeeze(t: Point2D, s0: float, length: float, lat0: list[float], lat1: list[float], steps: int) -> list[list[Piece]]:
+def _squeeze(
+    t: Point2D, s0: float, length: float, lat0: list[float], lat1: list[float], steps: int
+) -> list[list[Piece]]:
     """Each lane from `lat0[j]` to `lat1[j]` across, over stations `s0`..`s0 + length`
     along `t` (as pieces without widths). The lanes' centre makes an S; each lane sits square
     off it at an offset moving on the same profile, so the gap between neighbours, measured

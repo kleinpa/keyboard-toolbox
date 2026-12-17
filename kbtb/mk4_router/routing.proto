@@ -1,0 +1,71 @@
+syntax = "proto3";
+
+// How the board's copper is routed (see README.md): passes run in order, each around
+// the copper of those before. Left unset, a board gets `connect` for the USB nets, then
+// `trunks`. Set with no passes, nothing is routed: a board routed by hand.
+message Routing {
+  // A bundle of evenly spaced, parallel column traces running beneath a row of keys
+  // (see ribbons.py). Each key's column (`controller_pin_high`) joins the bundle at
+  // that key; the bundle ends just past the last key, where later passes carry it on, and
+  // the pin optimiser uses those end points as the columns' anchors.
+  message Ribbon {
+    // Key indices, outer -> inner (the direction of travel), one per column.
+    repeated int32 keys = 1;
+
+    // The channel, in mm in each key's frame (KiCad orientation: y down, origin at the key
+    // centre, x along the key's row). It depends on the switch footprint and the board's
+    // other traces, so every ribbon must set it.
+    double lane_y = 2;  // the lane nearest the keys
+    double lane_pitch = 3;  // between lane centres: trace width + gap
+    double start_x = 4;  // where the bundle starts, behind the first key's centre
+    double end_x = 5;  // where it ends, past the last key's centre
+    // Each key's keepout: |x| <= keepout_half_width, keepout_top_y <= y <= keepout_bottom_y.
+    double keepout_half_width = 6;
+    double keepout_top_y = 7;
+    double keepout_bottom_y = 8;
+  }
+
+  // Join the pieces placed blocks leave a net in (the USB connector's and the
+  // controller's ends of usb_dp, say), port to port, as smooth curves.
+  message Connect {
+    repeated string nets = 1;  // local signal names, e.g. "usb_dp"
+  }
+
+  // Join each matrix net's key pads, pad to pad.
+  message Trunks {}
+
+  // Carry each matrix net's copper on into its controller pin (from a ribbon's end, or
+  // its pad nearest the controller); failing that, toward the pin as a stub.
+  message Fanin {
+    // Widen each side of pins into one even band first (default: on).
+    optional bool spread = 1;
+    // Degrees a lane may turn from straight out as it fans, toward where its trace
+    // goes (0: the default, 30). Buses fan only gently, so they don't crowd.
+    double fan_angle = 2;
+  }
+
+  // Ground vias, where they fit: one into each pocket of pour the copper walls off from
+  // ground (which the fill would otherwise drop), then fences along the board edge and
+  // beside some nets' routed copper. A fence via with no room near its spot is left out.
+  // Best last, around all the other copper.
+  message Stitch {
+    optional double edge_pitch = 1;  // mm between edge vias (default 8; 0: none)
+    repeated string fence_nets = 2;  // local signals to fence, e.g. "usb_dp"
+    optional double fence_pitch = 3;  // mm between their fence vias (default 4; 0: none)
+  }
+
+  message Pass {
+    oneof kind {
+      Connect connect = 1;
+      Ribbon ribbon = 2;
+      Trunks trunks = 3;
+      Fanin fanin = 4;
+      Stitch stitch = 5;
+    }
+  }
+  repeated Pass passes = 1;
+
+  // mm every trace's edge keeps from the mounting holes' edges (default 0.58). Raise it to
+  // keep traces out from under washers and standoffs, where the layout has the room.
+  optional double hole_clearance = 2;
+}

@@ -11,13 +11,14 @@ the trace's own spacing, everything else (holes, switch bodies, ...) its class m
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from math import acos, asin, atan2, cos, degrees, hypot, pi, radians, sin, tan
-from typing import Any, Callable, NamedTuple, Sequence
+from typing import Any, NamedTuple
 
 import shapely.geometry
 
-from kbtb.autorouter.ir import Obstacle, Point2D, RoutedArc, RoutedPoly, RoutedSegment
-from kbtb.autorouter.verify import bboxes_within, sample_arc
+from kbtb.mk4_router.autorouter.ir import Obstacle, Point2D, RoutedArc, RoutedPoly, RoutedSegment
+from kbtb.mk4_router.autorouter.verify import bboxes_within, sample_arc
 
 # --- vectors ---------------------------------------------------------------------------
 
@@ -270,7 +271,9 @@ def copper_obstacles(pieces: Sequence[Piece], net: str, layer: str, step: float 
     return out
 
 
-def arrival_heading(prims: Sequence[RoutedSegment | RoutedArc | RoutedPoly], net: str, point: Point2D) -> Point2D | None:
+def arrival_heading(
+    prims: Sequence[RoutedSegment | RoutedArc | RoutedPoly], net: str, point: Point2D
+) -> Point2D | None:
     """The way `net`'s routed copper is travelling as it arrives at `point` (one of its ends)."""
     for p in prims:
         if p.net != net or not isinstance(p, (RoutedSegment, RoutedArc)):

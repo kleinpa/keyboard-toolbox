@@ -15,16 +15,16 @@ Cells have two ports: "a" for the row net (`controller_pin_low`) and "b" for the
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
 
-from kbtb.autorouter import make_teardrop_poly
 from kbtb.keyboard_pb2 import Keyboard
 from kbtb.kicad import PcbComponent, PcbCopperPoly, PcbPosition, PcbSection
+from kbtb.teardrop import make_teardrop_poly
 
 Point = tuple[float, float]
 
-MODULES = "com_github_kleinpa_keyboardtoolbox/kbtb/kicad_modules"
+MODULES = "keyboard_toolbox/kbtb/kicad_modules"
 
 
 @dataclass(frozen=True)
@@ -65,6 +65,7 @@ class SwitchProfile:
             reference_visible=False,
             pins=["a", "b"],
             teardrops=True,
+            assembled=False,
         )
 
 
@@ -98,6 +99,7 @@ def mx_stabilizer(size: float, pose: PcbPosition):
         pose=pose,
         value_visible=False,
         reference_visible=False,
+        assembled=False,
     )
 
 
@@ -105,7 +107,7 @@ def mx_stabilizer(size: float, pose: PcbPosition):
 
 
 def _mx_cell(id: str, pose: PcbPosition, key: Keyboard.Key) -> SwitchCell:
-    """One Cherry MX switch + its SOD-323 diode, with the pre-routed switch-to-diode trace.
+    """One Cherry MX switch + its SOD-323 diode, with the trace between them.
 
     Row -> switch pin 1 (THT, routed on F.Cu); column -> diode pad 2 (B.Cu)."""
     cmp = PcbSection(id, {"a", "b", "switch-to-diode"})
@@ -115,8 +117,7 @@ def _mx_cell(id: str, pose: PcbPosition, key: Keyboard.Key) -> SwitchCell:
     cmp = cmp.add(sw, {"a": "a", "b": "switch-to-diode"})
     cmp = cmp.add(diode, {"b": "b", "a": "switch-to-diode"})
 
-    # Pre-routed switch-to-diode trace on B.Cu: direct straight line (no arbitrary bow)
-    # with a real filled copper teardrop flaring out of the round Cherry MX THT switch pad.
+    # Straight from switch to diode, or, if the switch is turned around, bowed clear of it.
     diode_layer = "B.Cu" if diode.pose.flip else "F.Cu"
     sw_p2 = sw.pad_xy(2)
     d_p1 = diode.pad_xy(1)
@@ -130,7 +131,9 @@ def _mx_cell(id: str, pose: PcbPosition, key: Keyboard.Key) -> SwitchCell:
         exit_dir = (d_p1[0] - sw_p2[0], d_p1[1] - sw_p2[1])
     td_pts = make_teardrop_poly(sw_p2, exit_dir, pad_radius=1.1, trace_width=0.45)
     if td_pts:
-        cmp = cmp.add(PcbCopperPoly("switch-to-diode", td_pts, layer=diode_layer), {"switch-to-diode": "switch-to-diode"})
+        cmp = cmp.add(
+            PcbCopperPoly("switch-to-diode", td_pts, layer=diode_layer), {"switch-to-diode": "switch-to-diode"}
+        )
 
     if key.HasField("stabilizer") and key.stabilizer.size >= 2.0:
         cmp = cmp.add(mx_stabilizer(key.stabilizer.size, pose.offset(r=-key.stabilizer.r)))

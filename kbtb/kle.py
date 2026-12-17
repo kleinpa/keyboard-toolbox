@@ -1,7 +1,7 @@
-"""Convert between keyboard.proto and the mildly-archaic kle syntax.
+"""Convert between keyboard.proto and the KLE (Keyboard Layout Editor) format.
 
 keyboard.proto uses math-inspired coordinates, with +x rightwards, +y
-upwards, and +r counterclockwise, with all units in milimeters.
+upwards, and +r counterclockwise, with all units in millimeters.
 
 The kle format uses +x rightwards, +y downwards, +r clockwise and has all
 dimensions in terms of keyboard units.
@@ -17,19 +17,20 @@ https://github.com/ijprest/kle-serial/blob/master/index.ts
 """
 
 import json
-from math import sin, cos, radians, isclose
+from math import cos, isclose, radians, sin
 
 from kbtb.keyboard_pb2 import Keyboard
-from kbtb.layout import group_by_row, generate_placeholders
-from kbtb.outline import generate_outline_tight, generate_outline_convex_hull, generate_outline_rectangle
+from kbtb.layout import generate_placeholders, group_by_row
 from kbtb.matrix import fill_matrix_rows
+from kbtb.outline import generate_outline_convex_hull, generate_outline_rectangle, generate_outline_tight
 
 
 def kle_position(key, keyboard_unit=19.05, x0=0, y0=0):
+    """`key` as KLE places it, (x, y, r, w, h) in key units, with (x0, y0) as KLE's origin."""
     x, y, r = key.pose.x, key.pose.y, key.pose.r
 
     # switch to inverted coordinates and move origin to top
-    x = (x - x0)
+    x = x - x0
     y = -(y - y0)
 
     # find top-left of key
@@ -44,11 +45,11 @@ def kle_position(key, keyboard_unit=19.05, x0=0, y0=0):
     x2 = x * cos(radians(r)) - y * sin(radians(r))
     y2 = y * cos(radians(r)) + x * sin(radians(r))
 
-    return (x2 / keyboard_unit, y2 / keyboard_unit, -r, key.unit_width,
-            key.unit_height)
+    return (x2 / keyboard_unit, y2 / keyboard_unit, -r, key.unit_width, key.unit_height)
 
 
 def keyboard_to_kle(kb, keyboard_unit=19.05):
+    """`kb`'s layout as KLE data: its metadata, then its rows."""
     x_min, y_min, x_max, y_max = generate_placeholders(kb.keys).bounds
 
     kle_metadata = {
@@ -68,8 +69,7 @@ def keyboard_to_kle(kb, keyboard_unit=19.05):
         for key in row:
             props = {}
 
-            x, y, r, w, h = kle_position(
-                key, x0=x_min, y0=y_max, keyboard_unit=keyboard_unit)
+            x, y, r, w, h = kle_position(key, x0=x_min, y0=y_max, keyboard_unit=keyboard_unit)
 
             # break row if rotation has changed
             if not isclose(current_r, r, abs_tol=0.00001):
@@ -93,7 +93,8 @@ def keyboard_to_kle(kb, keyboard_unit=19.05):
             if not isclose(h, 1, abs_tol=0.00001):
                 props["h"] = h
 
-            if props: kle_row.append(props)
+            if props:
+                kle_row.append(props)
             kle_row.append("")
 
             current_x += w
@@ -112,8 +113,9 @@ def keyboard_to_kle_file(kb, keyboard_unit=19.05):
 
 
 def kle_param_to_key(x, y, r, rx, ry, w, h, keyboard_unit=19.05):
-    x = (x) * keyboard_unit
-    y = -(y) * keyboard_unit
+    """The key KLE puts at these parameters (the inverse of `kle_position`)."""
+    x = x * keyboard_unit
+    y = -y * keyboard_unit
     r = -r
 
     x2 = x * cos(radians(r)) - y * sin(radians(r))
@@ -129,15 +131,11 @@ def kle_param_to_key(x, y, r, rx, ry, w, h, keyboard_unit=19.05):
     x2 = x2 - sin(radians(-r - 90)) * width / 2
     y2 = y2 - cos(radians(-r - 90)) * width / 2
 
-    return Keyboard.Key(
-        pose={
-            "x": x2,
-            "y": y2,
-            "r": r
-        }, unit_width=w, unit_height=h)
+    return Keyboard.Key(pose={"x": x2, "y": y2, "r": r}, unit_width=w, unit_height=h)
 
 
 def add_standard_stabilizers(kb):
+    """Give every key two units or longer a stabilizer, in the sizes the PCB has parts for."""
     allowed_sizes = [2, 6.25]
 
     def add(key, size, r, flip):
@@ -163,37 +161,38 @@ def add_standard_stabilizers(kb):
                 add(key, key.unit_height, 90, last_col)
 
 
-def kle_to_keyboard(kle_json,
-                    keyboard_unit=19.05,
-                    switch=Keyboard.SWITCH_CHERRY_MX,
-                    controller=Keyboard.CONTROLLER_STM32F072,
-                    outline_type='convex-hull',
-                    hole_diameter=2.4,
-                    add_stabilizers=True,
-                    add_matrix=True,
-                    **kb_args):
-    kb = Keyboard(
-        name="kle-import",
-        controller=controller,
-        switch=switch,
-        hole_diameter=hole_diameter,
-        **kb_args)
+def kle_to_keyboard(
+    kle_json,
+    keyboard_unit=19.05,
+    switch=Keyboard.SWITCH_CHERRY_MX,
+    controller=Keyboard.CONTROLLER_STM32F072,
+    outline_type="convex-hull",
+    hole_diameter=2.4,
+    add_stabilizers=True,
+    add_matrix=True,
+    **kb_args,
+):
+    """A keyboard from KLE data, with `kb_args` as further `Keyboard` fields.
+
+    KLE's decals, stepped keys and second rectangles (x2, y2, w2, h2) are not supported."""
+    kb = Keyboard(name="kle-import", controller=controller, switch=switch, hole_diameter=hole_diameter, **kb_args)
 
     # state for KLE's relative positioning
     current_y, current_r, current_rx, current_ry = 0, 0, 0, 0
     props = {}
 
     for row_or_metadata in kle_json:
-        # decal, stepped, x2, y2, w2, h2 are unsupported
-        current_x = 0  #current_rx
+        current_x = 0
 
-        props.update({
-            # r, rx, ry default unset
-            "x": 0,
-            "y": 0,
-            "w": 1,
-            "h": 1,
-        })
+        props.update(
+            {
+                # r, rx, ry default unset
+                "x": 0,
+                "y": 0,
+                "w": 1,
+                "h": 1,
+            }
+        )
 
         if isinstance(row_or_metadata, dict):
             if "name" in row_or_metadata:
@@ -228,24 +227,28 @@ def kle_to_keyboard(kle_json,
                             ry=current_ry,
                             w=width,
                             h=height,
-                            keyboard_unit=keyboard_unit))
+                            keyboard_unit=keyboard_unit,
+                        )
+                    )
 
                     current_x += width
-                    props.update({
-                        "x": 0,
-                        "y": 0,
-                        "w": 1,
-                        "h": 1,
-                    })
+                    props.update(
+                        {
+                            "x": 0,
+                            "y": 0,
+                            "w": 1,
+                            "h": 1,
+                        }
+                    )
 
             current_y += 1
 
     # generate outline polygon
-    if outline_type == 'tight':
+    if outline_type == "tight":
         outline = generate_outline_tight(kb)
-    elif outline_type == 'convex-hull':
+    elif outline_type == "convex-hull":
         outline = generate_outline_convex_hull(kb)
-    elif outline_type == 'rectangle':
+    elif outline_type == "rectangle":
         outline = generate_outline_rectangle(kb)
     else:
         raise RuntimeError(f"unknown outline type: {outline_type}")

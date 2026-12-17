@@ -1,4 +1,4 @@
-"""Objective Shapely geometric verifier for kbtb.autorouter outputs.
+"""Objective Shapely geometric verifier for kbtb.mk4_router.autorouter outputs.
 
 Checks every routed segment, arc, and teardrop polygon against:
   1. Board Edge.Cuts clearance margin (including Edge.Cuts mounting holes)
@@ -15,7 +15,7 @@ from typing import Any
 
 import shapely.geometry
 
-from kbtb.autorouter.ir import Point2D, RoutingProblem, RoutingResult
+from kbtb.mk4_router.autorouter.ir import Point2D, RoutingProblem, RoutingResult
 
 
 def sample_arc(
@@ -31,16 +31,8 @@ def sample_arc(
     d = 2.0 * (x1 * (ym - y2) + xm * (y2 - y1) + x2 * (y1 - ym))
     if abs(d) < 1e-9:
         return [p1, p2]
-    cx = (
-        (x1 * x1 + y1 * y1) * (ym - y2)
-        + (xm * xm + ym * ym) * (y2 - y1)
-        + (x2 * x2 + y2 * y2) * (y1 - ym)
-    ) / d
-    cy = (
-        (x1 * x1 + y1 * y1) * (x2 - xm)
-        + (xm * xm + ym * ym) * (x1 - x2)
-        + (x2 * x2 + y2 * y2) * (xm - x1)
-    ) / d
+    cx = ((x1 * x1 + y1 * y1) * (ym - y2) + (xm * xm + ym * ym) * (y2 - y1) + (x2 * x2 + y2 * y2) * (y1 - ym)) / d
+    cy = ((x1 * x1 + y1 * y1) * (x2 - xm) + (xm * xm + ym * ym) * (x1 - x2) + (x2 * x2 + y2 * y2) * (xm - x1)) / d
     r = hypot(x1 - cx, y1 - cy)
     if r > 1e5 or r < 1e-6:
         return [p1, p2]
@@ -66,12 +58,7 @@ def bboxes_within(
     b2: tuple[float, float, float, float],
     pad: float,
 ) -> bool:
-    return not (
-        b1[2] + pad < b2[0]
-        or b2[2] + pad < b1[0]
-        or b1[3] + pad < b2[1]
-        or b2[3] + pad < b1[1]
-    )
+    return not (b1[2] + pad < b2[0] or b2[2] + pad < b1[0] or b1[3] + pad < b2[1] or b2[3] + pad < b1[1])
 
 
 @dataclass(frozen=True)
@@ -130,9 +117,7 @@ def verify_routing(
         else:
             d_edge = geom.distance(outline.exterior) - half_w
             if d_edge < edge_margin - tol:
-                violations.append(
-                    f"{kind} ({net} on {layer}) edge clearance {d_edge:.3f}mm < {edge_margin:.3f}mm"
-                )
+                violations.append(f"{kind} ({net} on {layer}) edge clearance {d_edge:.3f}mm < {edge_margin:.3f}mm")
 
         for obs in obs_by_layer.get(layer, ()):
             if obs.net == net and obs.net != "":
@@ -163,8 +148,7 @@ def verify_routing(
             actual_d = g1.distance(g2)
             if actual_d < min_d - tol:
                 violations.append(
-                    f"{k1} ({n1}) vs {k2} ({n2}) on {l1}: "
-                    f"copper gap={actual_d - hw1 - hw2:.3f}mm < {req_spacing:.3f}mm"
+                    f"{k1} ({n1}) vs {k2} ({n2}) on {l1}: copper gap={actual_d - hw1 - hw2:.3f}mm < {req_spacing:.3f}mm"
                 )
 
     # 3. Check chain hop connectivity (every non-unrouted hop has a connected path of primitives)
@@ -213,9 +197,7 @@ def verify_routing(
                         visited.add(nxt)
                         queue.append(nxt)
             if not found:
-                violations.append(
-                    f"chain {ch.net} hop {idx} ({p1} -> {p2}) on {ch.layer} is disconnected"
-                )
+                violations.append(f"chain {ch.net} hop {idx} ({p1} -> {p2}) on {ch.layer} is disconnected")
 
     return VerificationReport(
         ok=len(violations) == 0,

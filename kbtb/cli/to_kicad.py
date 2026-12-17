@@ -1,4 +1,4 @@
-"""Generate various artifacts from a keyboard definition."""
+"""Generate a keyboard's PCB, or its plates as bare PCBs."""
 
 from absl import app, flags
 
@@ -7,33 +7,23 @@ from kbtb.kicad import polygon_to_kicad_file
 from kbtb.pcb import generate_kicad_pcb_file
 from kbtb.plate import generate_plate
 
+FORMATS = {
+    "main_pcb": generate_kicad_pcb_file,
+    "plate_top_pcb": lambda kb: polygon_to_kicad_file(generate_plate(kb, mounting_holes=False, cutouts=True)),
+    "plate_bottom_pcb": lambda kb: polygon_to_kicad_file(generate_plate(kb, mounting_holes=True, cutouts=False)),
+}
+
 FLAGS = flags.FLAGS
-flags.DEFINE_string('input', '', 'Input path.')
-flags.DEFINE_string('output', '', 'Output path.')
-flags.DEFINE_enum('format', 'main_pcb',
-                  ['main_pcb', 'plate_top_pcb', 'plate_bottom_pcb'],
-                  'Type of output to generate.')
+flags.DEFINE_string("input", None, "Input keyboard spec path.", required=True)
+flags.DEFINE_string("output", None, "Output .kicad_pcb path.", required=True)
+flags.DEFINE_enum("format", "main_pcb", list(FORMATS), "Type of board to generate.")
 
 
 def main(argv):
-    kb = load_keyboard(FLAGS.input)
-
-    if FLAGS.format == 'main_pcb':
-        with open(FLAGS.output, 'wb') as output:
-            output.write(generate_kicad_pcb_file(kb))
-
-    elif FLAGS.format == 'plate_top_pcb':
-        with open(FLAGS.output, 'wb') as output:
-            plate = generate_plate(kb, mounting_holes=False, cutouts=True)
-            output.write(polygon_to_kicad_file(plate))
-
-    elif FLAGS.format == 'plate_bottom_pcb':
-        with open(FLAGS.output, 'wb') as output:
-            plate = generate_plate(kb, mounting_holes=True, cutouts=False)
-            output.write(polygon_to_kicad_file(plate))
-
-    else:
-        raise ValueError("unknown --format value")
+    del argv
+    board = FORMATS[FLAGS.format](load_keyboard(FLAGS.input))
+    with open(FLAGS.output, "wb") as output:
+        output.write(board)
 
 
 if __name__ == "__main__":

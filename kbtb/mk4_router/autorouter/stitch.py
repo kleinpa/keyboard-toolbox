@@ -19,7 +19,7 @@ import shapely.ops
 import shapely.prepared
 from shapely.geometry import Point
 
-from kbtb.autorouter.ir import Obstacle, RoutedVia, RoutingResult, Stitch
+from kbtb.mk4_router.autorouter.ir import Obstacle, RoutedVia, RoutingResult, Stitch
 
 
 def _parts(g: Any) -> list[Any]:
@@ -43,14 +43,22 @@ class _Pour:
         self.fits: dict[str, Any] = {}  # layer -> where a via's centre may go
         own_by_layer: dict[str, list[Any]] = {}
         for L in st.layers:
-            foreign = [o.geom.buffer(st.clearance) for o in obstacles if o.layer == L and o.net != st.net and o.obstacle_class != "switch_body"]
+            foreign = [
+                o.geom.buffer(st.clearance)
+                for o in obstacles
+                if o.layer == L and o.net != st.net and o.obstacle_class != "switch_body"
+            ]
             pour = outline.buffer(-st.edge_clearance).difference(shapely.ops.unary_union(foreign))
             h = st.min_thickness / 2
             pour = pour.buffer(-h).buffer(h)
             self.pieces += [(L, p) for p in _parts(pour)]
             # a via keeps the pour's clearance from other nets, and a pad's from its own
             # net's pads and drills, so it sits clear of their thermal reliefs too
-            own = [o.geom.buffer(r + 0.5) for o in obstacles if o.layer == L and o.net == st.net and o.obstacle_class in ("pad", "hole")]
+            own = [
+                o.geom.buffer(r + 0.5)
+                for o in obstacles
+                if o.layer == L and o.net == st.net and o.obstacle_class in ("pad", "hole")
+            ]
             self.fits[L] = pour.buffer(-r).difference(shapely.ops.unary_union(own))
             own_by_layer[L] = [o.geom for o in obstacles if o.layer == L and o.net == st.net]
         self._prep = [shapely.prepared.prep(p) for _, p in self.pieces]
@@ -161,13 +169,17 @@ def route_stitch(st: Stitch, outline: Any, obstacles: list[Obstacle], done: Rout
         room = piece.intersection(pour.fits[L])
         for M in st.layers:
             if M != L:
-                ground_M = shapely.ops.unary_union([p for j, (K, p) in enumerate(pour.pieces) if K == M and pour.is_grounded(j)])
+                ground_M = shapely.ops.unary_union(
+                    [p for j, (K, p) in enumerate(pour.pieces) if K == M and pour.is_grounded(j)]
+                )
                 room = room.intersection(pour.fits[M]).intersection(ground_M)
         room = room.difference(shapely.ops.unary_union([v.buffer(2.0) for v in pour.vias]))
         polys = [p for p in _parts(room) if p.geom_type == "Polygon"]
         if not polys:
             c = piece.representative_point()
-            res.problems.append(f"stitch: a {piece.area:.0f} mm² pocket of {L} pour near ({c.x:.1f}, {c.y:.1f}) has no room for a via")
+            res.problems.append(
+                f"stitch: a {piece.area:.0f} mm² pocket of {L} pour near ({c.x:.1f}, {c.y:.1f}) has no room for a via"
+            )
             continue
         best = max(polys, key=lambda p: p.area)
         pour.place(shapely.ops.polylabel(best, tolerance=0.05))

@@ -2,42 +2,36 @@ load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@keyboard_toolbox_pip//:requirements.bzl", "requirement")
 load("@rules_kicad//tools:defs.bzl", "kicad_drc_test", "kicad_gerbers", "kicad_step")
 load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
-load("@rules_python//python:defs.bzl", "py_binary", "py_test")
-load("//kbtb:defs.bzl", "build_keyboard")
+load("@rules_python//python:defs.bzl", "py_test")
+load("//kbtb:defs.bzl", "keyboard", "keyboard_layout")
 
-py_binary(
+keyboard_layout(
     name = "build_all",
-    srcs = ["build_all.py"],
-    deps = [
-        "//kbtb:keyboard_lib",
-        "//kbtb:kle",
-        requirement("absl-py"),
-    ],
+    deps = ["//kbtb:kle"],
 )
 
 variants = [
-    ("atmega32u4_mx", "atmega32u4", "mx"),
-    ("stm32f072_mx", "stm32f072", "mx"),
-    ("promicro_mx", "promicro", "mx"),
-    ("rp2040", "rp2040", "mx"),
+    ("atmega32u4_mx", "atmega32u4"),
+    ("stm32f072_mx", "stm32f072"),
+    ("promicro_mx", "promicro"),
+    ("rp2040", "rp2040"),
 ]
 
-[genrule(
-    name = "all_" + name + "_spec",
-    outs = ["all_" + name + ".spec.json"],
-    cmd = "./$(execpath :build_all) --output=\"$@\" --mcu " + mcu + " --description " + name,
-    tools = [":build_all"],
-) for name, mcu, switch in variants]
-
-[build_keyboard(
+[keyboard(
     name = "all_" + name,
-    src = ":all_" + name + "_spec",
-) for name, mcu, switch in variants]
+    args = [
+        "--mcu",
+        mcu,
+        "--description",
+        name,
+    ],
+    layout = ":build_all",
+) for name, mcu in variants]
 
 [kicad_gerbers(
     name = "all_" + name + "_gerbers",
     src = ":all_" + name + ".kicad_pcb",
-) for name, mcu, switch in variants]
+) for name, mcu in variants]
 
 kicad_step(
     name = "all_rp2040_pcb_step",
@@ -47,6 +41,7 @@ kicad_step(
 
 kicad_drc_test(
     name = "unisplit42_drc_test",
+    src = "//examples:unisplit42.kicad_pcb",
     allow_unconnected = True,
     ignore_types = [
         "clearance",  # 0.5mm-pitch USON-10 / USB-C pads have 0.15mm clearance vs KiCad's 0.20mm default
@@ -57,7 +52,6 @@ kicad_drc_test(
         "silk_overlap",
         "solder_mask_bridge",
     ],
-    src = "//examples:unisplit42.kicad_pcb",
 )
 
 [pkg_tar(
@@ -72,24 +66,49 @@ kicad_drc_test(
         "all_" + name + "_plate_bottom.dxf",
         "all_" + name + "_plate_top.dxf",
     ],
-) for name, mcu, switch in variants]
+) for name, mcu in variants]
+
+py_test(
+    name = "layout_test",
+    srcs = ["layout_test.py"],
+    deps = [
+        "//kbtb:keyboard_lib",
+        "//kbtb:kle",
+        requirement("shapely"),
+    ],
+)
+
+py_test(
+    name = "controllers_test",
+    srcs = ["controllers_test.py"],
+    deps = [
+        "//kbtb:keyboard_lib",
+        "//kbtb:keyboard_pcb_lib",
+        "//kbtb:kle",
+        "//kbtb:parts",
+        "//kbtb:qmk",
+    ],
+)
 
 py_test(
     name = "artifacts_test",
     srcs = ["artifacts_test.py"],
     data = [
+        ":all_atmega32u4_mx.spec.json",
         ":all_atmega32u4_mx_gerbers",
+        ":all_promicro_mx.spec.json",
         ":all_promicro_mx_gerbers",
-        ":all_rp2040-info.json",
         ":all_rp2040.kicad_pcb",
         ":all_rp2040.spec.json",
         ":all_rp2040.svg",
+        ":all_rp2040-info.json",
         ":all_rp2040_case.step",
         ":all_rp2040_case.stl",
         ":all_rp2040_gerbers",
         ":all_rp2040_pcb_step",
         ":all_rp2040_plate_bottom.dxf",
         ":all_rp2040_plate_top.dxf",
+        ":all_stm32f072_mx.spec.json",
         ":all_stm32f072_mx_gerbers",
         "//examples:unisplit42.spec.json",
         "//examples:unisplit42.svg",
@@ -110,5 +129,5 @@ build_test(
         "//examples/routed:numpad17",
         "//examples/routed:numpad17_bom",
         "//examples/routed:numpad17_cpl",
-    ] + ["all_" + name + "_tar" for name, mcu, switch in variants],
+    ] + ["all_" + name + "_tar" for name, mcu in variants],
 )

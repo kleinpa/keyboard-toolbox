@@ -1,30 +1,13 @@
+load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
+load("//kbtb:defs.bzl", "keyboard", "keyboard_layout")
+
 package(default_visibility = ["//visibility:public"])
 
-load("@keyboard_toolbox_pip//:requirements.bzl", "requirement")
-load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
-load("@rules_python//python:defs.bzl", "py_binary")
-load("//kbtb:defs.bzl", "build_keyboard")
+keyboard_layout(name = "build_unisplit42")
 
-py_binary(
-    name = "build_unisplit42",
-    srcs = ["build_unisplit42.py"],
-    deps = [
-        "//kbtb:keyboard_lib",
-        requirement("absl-py"),
-    ],
-)
-
-genrule(
-    name = "unisplit42_spec",
-    outs = ["unisplit42.spec.json"],
-    cmd = "$(execpath :build_unisplit42) $@",
-    tools = [":build_unisplit42"],
-    visibility = ["//visibility:public"],
-)
-
-build_keyboard(
+keyboard(
     name = "unisplit42",
-    src = ":unisplit42_spec",
+    layout = ":build_unisplit42",
 )
 
 pkg_tar(
@@ -40,27 +23,14 @@ pkg_tar(
     ],
 )
 
-py_binary(
+keyboard_layout(
     name = "build_60ansi",
-    srcs = ["build_60ansi.py"],
-    deps = [
-        "//kbtb:keyboard_lib",
-        "//kbtb:kle",
-        requirement("absl-py"),
-    ],
+    deps = ["//kbtb:kle"],
 )
 
-genrule(
-    name = "60ansi_spec",
-    outs = ["60ansi.spec.json"],
-    cmd = "$(execpath :build_60ansi) $@",
-    tools = [":build_60ansi"],
-    visibility = ["//visibility:public"],
-)
-
-build_keyboard(
+keyboard(
     name = "60ansi",
-    src = ":60ansi_spec",
+    layout = ":build_60ansi",
 )
 
 pkg_tar(

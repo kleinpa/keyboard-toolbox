@@ -15,14 +15,12 @@ board allows. Buses that cannot be laid split up; nets that still fail are retur
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Sequence
 from math import acos, atan2, cos, degrees, pi, radians, sin, tan
-from typing import Sequence
 
-from kbtb.autorouter.bus import Bus, Keepin, RoutingResult, Ramp, Rules, Port, lane_offset, lay_bus
-from kbtb.autorouter.geom import (
+from kbtb.mk4_router.autorouter.bus import Bus, Keepin, Port, Ramp, RoutingResult, Rules, lane_offset, lay_bus
+from kbtb.mk4_router.autorouter.geom import (
     Path,
-    biarc,
     Piece,
     Seg,
     add,
@@ -38,8 +36,8 @@ from kbtb.autorouter.geom import (
     taper,
     to_routed,
 )
-from kbtb.autorouter.ir import FaninStyle, Obstacle, Point2D, RoutedSegment
-from kbtb.autorouter.stubs import s_profile, squeeze_widths
+from kbtb.mk4_router.autorouter.ir import FaninStyle, Obstacle, Point2D, RoutedSegment
+from kbtb.mk4_router.autorouter.stubs import s_profile, squeeze_widths
 
 
 def _same_dir(a: Point2D | None, b: Point2D | None) -> bool:
@@ -67,7 +65,11 @@ def _buses(starts: Sequence[Port], pins: dict[str, Port], style: FaninStyle) -> 
             def spaced(a: Port, b: Port) -> bool:
                 gap = lane_offset(b.point, t0) - lane_offset(a.point, t0)
                 along = dot(b.point, t0) - dot(a.point, t0)
-                return abs(gap - pitch) < 1e-3 and abs(along) < 1e-3 and _same_dir(pins[a.net].heading, pins[b.net].heading)
+                return (
+                    abs(gap - pitch) < 1e-3
+                    and abs(along) < 1e-3
+                    and _same_dir(pins[a.net].heading, pins[b.net].heading)
+                )
 
             while lo > 0 and spaced(mates[lo - 1], mates[lo]):
                 lo -= 1
@@ -76,7 +78,10 @@ def _buses(starts: Sequence[Port], pins: dict[str, Port], style: FaninStyle) -> 
             run = mates[lo : hi + 1]
         out.append(run)
         left_over = [st for st in left_over if st not in run]
-    return sorted(out, key=lambda g: (-len(g), min(dot(sub(pins[s.net].point, s.point), sub(pins[s.net].point, s.point)) for s in g)))
+    return sorted(
+        out,
+        key=lambda g: (-len(g), min(dot(sub(pins[s.net].point, s.point), sub(pins[s.net].point, s.point)) for s in g)),
+    )
 
 
 def _lane_order(group: list[Port]) -> list[Port]:
@@ -110,7 +115,9 @@ def _candidates(group: list[Port], pins: dict[str, Port], prefer: dict[str, Poin
         heads = [sts[0].heading]
     else:  # straight on first (no kink), then every other way
         heads = [pref] if pref is not None else []
-        heads += [(cos(2 * pi * k / style.directions), sin(2 * pi * k / style.directions)) for k in range(style.directions)]
+        heads += [
+            (cos(2 * pi * k / style.directions), sin(2 * pi * k / style.directions)) for k in range(style.directions)
+        ]
     t_ref = heads[0]
     rel_abs = [lane_offset(st.point, t_ref) for st in sts]
     c0 = sum(rel_abs) / len(sts)
@@ -246,7 +253,9 @@ def route_fanin(
             group = _lane_order(group)
             rel, o, shifts, squeeze, cands = _candidates(group, pins, prefer or {}, style)
             for _, shape in cands[: style.tries]:
-                attempt = _lay(group, pins, shape, rel, o, shifts, squeeze, centre, [*obstacles, *done], keepin, rules, style)
+                attempt = _lay(
+                    group, pins, shape, rel, o, shifts, squeeze, centre, [*obstacles, *done], keepin, rules, style
+                )
                 if not attempt.problems:
                     laid = attempt
                     break

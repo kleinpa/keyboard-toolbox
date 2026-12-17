@@ -1,0 +1,28 @@
+load("@keyboard_toolbox_pip//:requirements.bzl", "requirement")
+load("@protobuf//bazel:proto_library.bzl", "proto_library")
+load("@rules_python//python:defs.bzl", "py_library")
+
+package(default_visibility = ["//visibility:public"])
+
+proto_library(
+    name = "routing_proto",
+    srcs = ["routing.proto"],
+)
+
+py_library(
+    name = "mk4_router",
+    srcs = [
+        "__init__.py",
+        "board.py",
+        "passes.py",
+        "ribbons.py",
+    ],
+    deps = [
+        "//kbtb:keyboard_lib",
+        "//kbtb:keyboard_py_proto",
+        "//kbtb:kicad",
+        "//kbtb:switches",
+        "//kbtb/mk4_router/autorouter",
+        requirement("shapely"),
+    ],
+)

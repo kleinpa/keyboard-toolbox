@@ -12,7 +12,7 @@ from typing import Any
 import shapely.geometry.base
 import shapely.wkt
 
-from kbtb.autorouter import ir
+from kbtb.mk4_router.autorouter import ir
 
 _TYPES = {
     t.__name__: t

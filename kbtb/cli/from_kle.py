@@ -1,3 +1,5 @@
+"""Convert Keyboard Layout Editor JSON to a keyboard spec."""
+
 import json
 
 from absl import app, flags

@@ -1,4 +1,4 @@
-"""Key-relative geometry of column ribbons (see `Keyboard.Ribbon`).
+"""Key-relative geometry of column ribbons (see `Routing.Ribbon`).
 
 A ribbon runs beneath a row of keys, outer to inner, in a channel the board defines in
 each key's frame (KiCad orientation: y down, x along the key's row). Anchoring to the keys
@@ -18,7 +18,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from math import cos, radians, sin
 
+from kbtb.board_frame import board_frame
 from kbtb.keyboard_pb2 import Keyboard
+from kbtb.mk4_router.passes import routing_passes
+from kbtb.mk4_router.routing_pb2 import Routing
 
 Pose = tuple[float, float, float]
 Point = tuple[float, float]
@@ -48,7 +51,7 @@ class RibbonFrame:
     lane_pitch: float
 
 
-def ribbon_frame(poses: list[Pose], ch: Keyboard.Ribbon) -> RibbonFrame:
+def ribbon_frame(poses: list[Pose], ch: Routing.Ribbon) -> RibbonFrame:
     """Anchors of ribbon `ch` for keys `poses`, ordered outer -> inner, one lane per key."""
     if ch.lane_pitch <= 0 or ch.keepout_half_width <= 0:
         raise ValueError(f"ribbon over keys {list(ch.keys)}: the board must set its channel geometry")
@@ -72,3 +75,17 @@ def ribbon_frame(poses: list[Pose], ch: Keyboard.Ribbon) -> RibbonFrame:
         ],
         lane_pitch=ch.lane_pitch,
     )
+
+
+def ribbon_ends(kb: Keyboard) -> dict[int, Point]:
+    """Where each column a ribbon carries ends, by `controller_pin_high`: the anchors to
+    give `optimize_matrix_pins` so pins and lanes keep one order around the controller."""
+    frame = board_frame(kb)
+    ends: dict[int, Point] = {}
+    for p in routing_passes(kb):
+        if p.WhichOneof("kind") != "ribbon":
+            continue
+        poses = [frame.pose(kb.keys[i].pose) for i in p.ribbon.keys]
+        for i, end in zip(p.ribbon.keys, ribbon_frame(poses, p.ribbon).handoffs):
+            ends[kb.keys[i].controller_pin_high] = end
+    return ends

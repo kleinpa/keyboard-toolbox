@@ -1,17 +1,21 @@
 """A basic 60% ANSI example keyboard layout."""
 
 import json
-import sys
 
 import shapely.geometry
+from absl import app, flags
 
 from kbtb.keyboard import save_keyboard
-from kbtb.keyboard_pb2 import Keyboard, Position
+from kbtb.keyboard_pb2 import Keyboard
 from kbtb.kle import kle_to_keyboard
 from kbtb.layout import between_pose, pose_closest_point, project_to_outline
 
+FLAGS = flags.FLAGS
+flags.DEFINE_string("output", None, "Output path.")
 
-def main():
+
+def main(argv):
+    del argv
     kb = kle_to_keyboard(
         json.loads(
             """[
@@ -32,9 +36,7 @@ def main():
 
     outline = shapely.geometry.polygon.LinearRing((o.x, o.y) for o in kb.outline_polygon)
 
-    kb.connector_pose.CopyFrom(
-        pose_closest_point(outline, between_pose(kb.keys[1].pose, kb.keys[2].pose))
-    )
+    kb.connector_pose.CopyFrom(pose_closest_point(outline, between_pose(kb.keys[1].pose, kb.keys[2].pose)))
     kb.connector_pose.x -= 0.7
 
     kb.controller_pose.CopyFrom(between_pose(kb.keys[5].pose, kb.keys[10].pose))
@@ -49,8 +51,8 @@ def main():
     )
 
     kb.qmk.layout = "60_ansi"
-    save_keyboard(kb, sys.argv[1], format="json")
+    save_keyboard(kb, FLAGS.output, format="json")
 
 
 if __name__ == "__main__":
-    main()
+    app.run(main)

@@ -1,6 +1,6 @@
-package(default_visibility = ["//visibility:public"])
-
 load("@rules_kicad//tools:defs.bzl", "kicad_bom", "kicad_gerbers")
+
+package(default_visibility = ["//visibility:public"])
 
 kicad_gerbers(
     name = "numpad17",

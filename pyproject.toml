@@ -1,0 +1,17 @@
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "UP"]
+ignore = [
+    "E501",  # the formatter's job; it leaves only comments and strings over
+    "E741",  # `l` and `I` as geometry names
+    "B905",  # zip() over lists of one length by construction
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["kbtb"]  # including its generated protobuf modules
+
+[tool.ruff.lint.per-file-ignores]
+"kbtb/mk4_router/**" = ["B"]

@@ -1,12 +1,13 @@
 load("@keyboard_toolbox_pip//:requirements.bzl", "requirement")
-load("@protobuf//bazel:py_proto_library.bzl", "py_proto_library")
 load("@protobuf//bazel:proto_library.bzl", "proto_library")
+load("@protobuf//bazel:py_proto_library.bzl", "py_proto_library")
 load("@rules_python//python:defs.bzl", "py_library")
 
 proto_library(
     name = "keyboard_proto",
     srcs = ["keyboard.proto"],
     visibility = ["//visibility:public"],
+    deps = ["//kbtb/mk4_router:routing_proto"],
 )
 
 py_proto_library(
@@ -24,46 +25,24 @@ py_library(
         "matrix.py",
         "outline.py",
         "plate.py",
-        "ribbon_frame.py",
-        "routing.py",
     ],
     visibility = ["//visibility:public"],
     deps = [
         ":keyboard_py_proto",
+        ":kicad",
+        ":parts",
         ":switches",
         requirement("shapely"),
     ],
 )
 
+# Parts and controllers, with the footprint and block files they place (the pin planner
+# in keyboard_lib reads controller pins from them, so it needs them too).
 py_library(
-    name = "switches",
-    srcs = ["switches.py"],
-    visibility = ["//visibility:public"],
-    deps = [
-        ":keyboard_py_proto",
-        ":kicad",
-        "//kbtb/autorouter",
-    ],
-)
-
-py_library(
-    name = "kicad",
+    name = "parts",
     srcs = [
-        "kicad.py",
-    ],
-    visibility = ["//visibility:public"],
-    deps = [
-        requirement("bazel-runfiles"),
-        requirement("sexpdata"),
-        requirement("shapely"),
-    ],
-)
-
-py_library(
-    name = "keyboard_pcb_lib",
-    srcs = [
-        "pcb.py",
-        "route.py",
+        "controllers.py",
+        "parts.py",
     ],
     data = [
         "//kbtb/blocks",
@@ -74,9 +53,50 @@ py_library(
     ],
     visibility = ["//visibility:public"],
     deps = [
+        ":keyboard_py_proto",
+        ":kicad",
+    ],
+)
+
+py_library(
+    name = "switches",
+    srcs = ["switches.py"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":keyboard_py_proto",
+        ":kicad",
+        ":teardrop",
+    ],
+)
+
+py_library(
+    name = "teardrop",
+    srcs = ["teardrop.py"],
+    visibility = ["//visibility:public"],
+)
+
+py_library(
+    name = "kicad",
+    srcs = glob(["kicad/*.py"]),
+    visibility = ["//visibility:public"],
+    deps = [
+        requirement("bazel-runfiles"),
+        requirement("sexpdata"),
+        requirement("shapely"),
+    ],
+)
+
+py_library(
+    name = "keyboard_pcb_lib",
+    srcs = ["pcb.py"],
+    visibility = ["//visibility:public"],
+    deps = [
         ":keyboard_lib",
         ":kicad",
-        "//kbtb/autorouter",
+        ":parts",
+        ":switches",
+        "//kbtb/mk4_router",
+        requirement("shapely"),
     ],
 )
 
@@ -89,6 +109,7 @@ py_library(
     deps = [
         ":keyboard_lib",
         requirement("build123d"),
+        requirement("ezdxf"),
         requirement("shapely"),
     ],
 )
@@ -101,6 +122,7 @@ py_library(
     visibility = ["//visibility:public"],
     deps = [
         ":keyboard_lib",
+        ":parts",
     ],
 )
 

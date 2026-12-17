@@ -8,75 +8,10 @@ import shapely.ops
 from kbtb.keyboard_pb2 import Keyboard
 from kbtb.layout import shapely_round
 
-cutout_geom_mx = shapely.geometry.polygon.Polygon(
-    [
-        (7, 7),
-        (7, -7),
-        (-7, -7),
-        (-7, 7),
-    ]
-)
-# Kailh Choc v1 (PG1350) plate cutout: 13.8 mm square
-cutout_geom_choc = shapely.geometry.polygon.Polygon(
-    [
-        (6.9, 6.9),
-        (6.9, -6.9),
-        (-6.9, -6.9),
-        (-6.9, 6.9),
-    ]
-)
-cutout_geom_mx_alps = shapely.geometry.polygon.Polygon(
-    [
-        (7, -7),
-        (7, -6.4),
-        (7.8, -6.4),
-        (7.8, 6.4),
-        (7, 6.4),
-        (7, 7),
-        (-7, 7),
-        (-7, 6.4),
-        (-7.8, 6.4),
-        (-7.8, -6.4),
-        (-7, -6.4),
-        (-7, -7),
-    ]
-)
-cutout_geom_mx_wings = shapely.geometry.polygon.Polygon(
-    [
-        (7, -7),
-        (7, -6),
-        (7.8, -6),
-        (7.8, -2.9),
-        (7, -2.9),
-        (7, 2.9),
-        (7.8, 2.9),
-        (7.8, 6),
-        (7, 6),
-        (7, 7),
-        (-7, 7),
-        (-7, 6),
-        (-7.8, 6),
-        (-7.8, 2.9),
-        (-7, 2.9),
-        (-7, -2.9),
-        (-7.8, -2.9),
-        (-7.8, -6),
-        (-7, -6),
-        (-7, -7),
-    ]
-)
-cutout_geom_alps = shapely.geometry.polygon.Polygon(
-    [
-        (7.8, -6.4),
-        (7.8, 6.4),
-        (-7.8, 6.4),
-        (-7.8, -6.4),
-    ]
-)
+DEFAULT_CUTOUT_PADDING = 0.05  # mm, opens each cutout up for the laser or mill
 
 # Standard Cherry MX stabilizer wire half-spacings in mm by key unit width
 STABILIZER_OFFSETS_MM = {
-    0: None,
     2.0: 11.938,
     2.25: 11.938,
     2.75: 11.938,
@@ -93,22 +28,21 @@ STABILIZER_OFFSETS_MM = {
 
 
 def stabilizer_offset_mm(length: float) -> float | None:
-    eligible = [x for x in STABILIZER_OFFSETS_MM.keys() if x <= length + 1e-6]
+    """How far each stabilizer stem sits from the centre of a key `length` units long (the
+    longest standard size it covers), or None for a key too short to have them."""
+    eligible = [x for x in STABILIZER_OFFSETS_MM if x <= length + 1e-6]
     if not eligible:
         return None
     return STABILIZER_OFFSETS_MM[max(eligible)]
 
 
-def generate_hole_shape(center, diameter):
-    return center.buffer(diameter / 2)
-
-
-def cherry_stabilizer(length):
+def cherry_stabilizer(length: float) -> shapely.geometry.Polygon | None:
+    """The plate cutout for a Cherry stabilizer, switch cutout aside."""
     s = stabilizer_offset_mm(length)
     if not s:
         return None
 
-    return shapely.geometry.polygon.Polygon(
+    return shapely.geometry.Polygon(
         [
             (s - 3.375, 2.3),
             (s - 3.375, 5.53),
@@ -142,51 +76,44 @@ def cherry_stabilizer(length):
     )
 
 
-def switch_cutout_size(switch) -> float:
+def switch_cutout_size(switch: int) -> float:
     """Square plate cutout edge length in mm for a Keyboard.SwitchCompatibility value."""
     return 13.8 if switch == Keyboard.SWITCH_KAILH_PG1350 else 14.0
 
 
-def generate_cherry_cutout(key, corner_radius=0.3, resolution=16, shift=0, switch=None):
-    x, y, r = key.pose.x, key.pose.y, key.pose.r
-    choc = switch == Keyboard.SWITCH_KAILH_PG1350
-    shape = cutout_geom_choc if choc else cutout_geom_mx
-
-    if key.HasField("stabilizer") and not choc:
-        stab_geom = cherry_stabilizer(key.stabilizer.size)
-        if stab_geom:
-            shape = shape.union(
-                shapely.affinity.rotate(stab_geom, key.stabilizer.r, (0, 0))
-            )
-
-    shape = shapely.affinity.rotate(shape, r, (0, 0))
-    shape = shapely.affinity.translate(shape, x, y)
-
-    return shapely_round(
-        shape, corner_radius, corner_radius, resolution=resolution
-    ).buffer(shift, quad_segs=resolution)
+def cutout_padding(kb: Keyboard) -> float:
+    return kb.case_info.cutout_padding if kb.case_info.cutout_padding > 0 else DEFAULT_CUTOUT_PADDING
 
 
-def generate_plate(kb, padding=0, mounting_holes=False, cutouts=True):
-    del padding
-    features = []
+def has_plate_stabilizer(key: Keyboard.Key, switch: int) -> bool:
+    """Whether the plate is cut for a stabilizer at `key` (there are none for Choc)."""
+    return key.HasField("stabilizer") and switch != Keyboard.SWITCH_KAILH_PG1350
 
-    cutout_padding = (
-        kb.case_info.cutout_padding
-        if kb.HasField("case_info") and kb.case_info.cutout_padding > 0
-        else 0.05
+
+def switch_cutout(
+    key: Keyboard.Key, switch: int, padding: float = 0.0, corner_radius: float = 0.3, resolution: int = 16
+) -> shapely.geometry.Polygon:
+    """The plate cutout for `key`'s switch and stabilizer, grown by `padding`."""
+    half = switch_cutout_size(switch) / 2
+    shape = shapely.geometry.Polygon([(half, half), (half, -half), (-half, -half), (-half, half)])
+    if has_plate_stabilizer(key, switch):
+        stabilizer = cherry_stabilizer(key.stabilizer.size)
+        if stabilizer:
+            shape = shape.union(shapely.affinity.rotate(stabilizer, key.stabilizer.r, (0, 0)))
+
+    shape = shapely.affinity.rotate(shape, key.pose.r, (0, 0))
+    shape = shapely.affinity.translate(shape, key.pose.x, key.pose.y)
+    return shapely_round(shape, corner_radius, corner_radius, resolution=resolution).buffer(
+        padding, quad_segs=resolution
     )
 
+
+def generate_plate(kb: Keyboard, mounting_holes: bool = False, cutouts: bool = True) -> shapely.geometry.Polygon:
+    """A plate in `kb`'s outline, with switch `cutouts`, `mounting_holes`, or both."""
+    features = []
     if cutouts:
-        for key in kb.keys:
-            features.append(generate_cherry_cutout(key, shift=cutout_padding, switch=kb.switch))
-
+        features += [switch_cutout(key, kb.switch, cutout_padding(kb)) for key in kb.keys]
     if mounting_holes and kb.hole_diameter > 0:
-        for h in kb.hole_positions:
-            center = shapely.geometry.Point(h.x, h.y)
-            features.append(generate_hole_shape(center, kb.hole_diameter))
-
-    outline = shapely.geometry.polygon.Polygon((o.x, o.y) for o in kb.outline_polygon)
-    if features:
-        outline = outline.difference(shapely.ops.unary_union(features))
-    return outline
+        features += [shapely.geometry.Point(h.x, h.y).buffer(kb.hole_diameter / 2) for h in kb.hole_positions]
+    outline = shapely.geometry.Polygon([(p.x, p.y) for p in kb.outline_polygon])
+    return outline.difference(shapely.ops.unary_union(features)) if features else outline

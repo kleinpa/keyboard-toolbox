@@ -2,27 +2,16 @@
 
 import logging
 
-from absl import app, flags, logging as absl_logging
+from absl import app, flags
+from absl import logging as absl_logging
 
-from kbtb.cad import write_cad_artifact
+from kbtb.cad import CAD_ARTIFACTS, write_cad_artifact
 from kbtb.keyboard import load_keyboard
 
 FLAGS = flags.FLAGS
 flags.DEFINE_string("input", "", "Input keyboard spec path (.json or .pb).")
 flags.DEFINE_string("output", "", "Output CAD file path.")
-flags.DEFINE_enum(
-    "artifact",
-    "plate_top_dxf",
-    [
-        "plate_top_dxf",
-        "plate_bottom_dxf",
-        "plate_top_step",
-        "plate_bottom_step",
-        "case_step",
-        "case_stl",
-    ],
-    "CAD artifact to generate.",
-)
+flags.DEFINE_enum("artifact", "plate_top_dxf", CAD_ARTIFACTS, "CAD artifact to generate.")
 
 
 def main(argv):

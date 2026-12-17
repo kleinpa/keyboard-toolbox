@@ -5,10 +5,22 @@ from math import atan2, degrees, hypot
 
 import shapely.geometry
 
-from kbtb.autorouter.bus import Keepin, Port
-from kbtb.autorouter.fanin import route_fanin
-from kbtb.autorouter.geom import Arc, Path, Seg, arc_through, biarc, csc_paths, from_routed, length, point_at, tangent_at, to_routed
-from kbtb.autorouter.stubs import route_stubs
+from kbtb.mk4_router.autorouter.bus import Keepin, Port
+from kbtb.mk4_router.autorouter.fanin import route_fanin
+from kbtb.mk4_router.autorouter.geom import (
+    Arc,
+    Path,
+    Seg,
+    arc_through,
+    biarc,
+    csc_paths,
+    from_routed,
+    length,
+    point_at,
+    tangent_at,
+    to_routed,
+)
+from kbtb.mk4_router.autorouter.stubs import route_stubs
 
 
 def close(a, b, tol=1e-6):
@@ -18,7 +30,7 @@ def close(a, b, tol=1e-6):
 class GeomTest(unittest.TestCase):
     def test_arc_round_trips_through_routed(self):
         arc = Arc((1.0, 2.0), 3.0, 0.3, -1.1)
-        (back, w), = from_routed(to_routed([(arc, 0.4)], "n", "F.Cu"))
+        ((back, w),) = from_routed(to_routed([(arc, 0.4)], "n", "F.Cu"))
         self.assertEqual(w, 0.4)
         self.assertAlmostEqual(back.r, 3.0)
         self.assertAlmostEqual(back.dth, -1.1)
@@ -40,7 +52,6 @@ class GeomTest(unittest.TestCase):
         self.assertTrue(close(tangent_at(first, 0.0), (1, 0)))
         self.assertTrue(close(tangent_at(last, length(last)), (0.6, 0.8)))
         self.assertTrue(close(point_at(last, length(last)), (10, 4)))
-
 
     def test_curve_straight_curve_joins_both_ends(self):
         paths = csc_paths((0, 0), (1, 0), 3.0, (10, 5), (0, 1), 2.0)
@@ -74,6 +85,7 @@ class FaninTest(unittest.TestCase):
             self.assertTrue(close(ends[net].point, pin.point), net)
             self.assertTrue(close(ends[net].heading, (1.0, 0.0)), net)  # straight in
             self.assertAlmostEqual(ends[net].width, 0.2)
+
         # One bus: every lane turns about the same centres as the others.
         def centre(a):
             c = arc_through(a.start, a.mid, a.end).c
@@ -102,9 +114,9 @@ class FaninTest(unittest.TestCase):
 
 class FanOutTest(unittest.TestCase):
     def test_a_side_widens_evenly_and_units_stay_parallel(self):
-        from kbtb.autorouter.bus import Rules
-        from kbtb.autorouter.fanin import fan_out
-        from kbtb.autorouter.ir import FaninStyle
+        from kbtb.mk4_router.autorouter.bus import Rules
+        from kbtb.mk4_router.autorouter.fanin import fan_out
+        from kbtb.mk4_router.autorouter.ir import FaninStyle
 
         # Eight pins up the left side of a package; the middle four carry on as one bus.
         pins = [Port(f"n{i}", (0.0, 0.4 * i), (-1.0, 0.0), "B.Cu", 0.2) for i in range(8)]
@@ -128,14 +140,13 @@ class FanOutTest(unittest.TestCase):
         # Lone nets fan out: the outermost head further from straight out than the bus.
         self.assertGreater(ports["n0"].heading[0], h[0] + 1e-3)
 
-
     def test_aimed_fan_turns_lone_lanes_toward_their_traces(self):
         import dataclasses
         from math import cos, radians
 
-        from kbtb.autorouter.bus import Rules
-        from kbtb.autorouter.fanin import fan_out
-        from kbtb.autorouter.ir import FaninStyle
+        from kbtb.mk4_router.autorouter.bus import Rules
+        from kbtb.mk4_router.autorouter.fanin import fan_out
+        from kbtb.mk4_router.autorouter.ir import FaninStyle
 
         pins = [Port(f"n{i}", (0.0, 0.4 * i), (-1.0, 0.0), "B.Cu", 0.2) for i in range(8)]
         keepin = Keepin(shapely.geometry.box(-60, -60, 60, 60), 0.5)
@@ -157,7 +168,7 @@ class FanOutTest(unittest.TestCase):
 
 class SpacingTest(unittest.TestCase):
     def test_gap_ramps_with_width_and_widest_for_inverts_it(self):
-        from kbtb.autorouter.ir import FaninStyle
+        from kbtb.mk4_router.autorouter.ir import FaninStyle
 
         st = FaninStyle()
         self.assertAlmostEqual(st.gap_at(0.1), 0.2)
@@ -198,12 +209,11 @@ class StubTest(unittest.TestCase):
         self.assertTrue(any(w > 0.5 for w in widths))
 
 
-
 class HeadingTest(unittest.TestCase):
     def heading(self, tangent_deg, bearing_deg):
         from math import cos, radians, sin
 
-        from kbtb.autorouter.stubs import _heading
+        from kbtb.mk4_router.autorouter.stubs import _heading
 
         t = (cos(radians(tangent_deg)), sin(radians(tangent_deg)))
         pin = (100 * cos(radians(bearing_deg)), 100 * sin(radians(bearing_deg)))

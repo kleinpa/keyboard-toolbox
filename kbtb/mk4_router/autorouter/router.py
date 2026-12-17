@@ -20,18 +20,7 @@ import shapely.geometry
 import shapely.ops
 import shapely.prepared
 
-from kbtb.autorouter.ir import (
-    Chain,
-    Obstacle,
-    Point2D,
-    RoutedArc,
-    RoutedPoly,
-    RoutedSegment,
-    RoutingProblem,
-    RoutingResult,
-    Port,
-)
-from kbtb.autorouter.geom import (
+from kbtb.mk4_router.autorouter.geom import (
     Seg,
     at_width,
     biarc,
@@ -46,7 +35,19 @@ from kbtb.autorouter.geom import (
     tangent_at,
     to_routed,
 )
-from kbtb.autorouter.verify import bboxes_within, sample_arc
+from kbtb.mk4_router.autorouter.ir import (
+    Chain,
+    Obstacle,
+    Point2D,
+    Port,
+    RoutedArc,
+    RoutedPoly,
+    RoutedSegment,
+    RoutingProblem,
+    RoutingResult,
+)
+from kbtb.mk4_router.autorouter.verify import bboxes_within, sample_arc
+from kbtb.teardrop import make_teardrop_poly
 
 
 def _pt_key(p: Point2D) -> tuple[int, int]:
@@ -239,37 +240,6 @@ def _fillet_rubber_band(
     if is_clear(pts):
         return to_routed(at_width(smooth.prims, width), net, layer), pts
     return [RoutedSegment(net, path[i], path[i + 1], width, layer) for i in range(len(path) - 1)], list(path)
-
-
-def make_teardrop_poly(
-    pad_xy: Point2D,
-    exit_dir: Point2D,
-    pad_radius: float = 1.1,
-    trace_width: float = 0.55,
-) -> list[Point2D]:
-    """Build a smooth copper teardrop polygon flaring from a round pad into a trace."""
-    ux, uy = exit_dir
-    ul = hypot(ux, uy)
-    if ul < 1e-6:
-        return []
-    ux, uy = ux / ul, uy / ul
-    nx, ny = -uy, ux
-    px, py = pad_xy
-    r_eff = pad_radius * 0.95
-    c65, s65 = 0.4226, 0.9063
-    l_mid = pad_radius * 1.38
-    w_mid = max(trace_width * 0.62, pad_radius * 0.44)
-    l_tip = pad_radius * 1.95
-    w_tip = trace_width * 0.46
-    return [
-        (px, py),
-        (px + r_eff * (c65 * ux + s65 * nx), py + r_eff * (c65 * uy + s65 * ny)),
-        (px + l_mid * ux + w_mid * nx, py + l_mid * uy + w_mid * ny),
-        (px + l_tip * ux + w_tip * nx, py + l_tip * uy + w_tip * ny),
-        (px + l_tip * ux - w_tip * nx, py + l_tip * uy - w_tip * ny),
-        (px + l_mid * ux - w_mid * nx, py + l_mid * uy - w_mid * ny),
-        (px + r_eff * (c65 * ux - s65 * nx), py + r_eff * (c65 * uy - s65 * ny)),
-    ]
 
 
 def _chain_pad_tangents(pads: list[Point2D]) -> dict[int, Point2D]:

@@ -10,15 +10,13 @@ of the bundle, so its biarc on-ramp never crosses a lane that already exists.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from math import hypot
-from typing import Any
 
 import shapely.geometry
 import shapely.prepared
 
-from kbtb.autorouter.bus import Bus, RoutingResult, Keepin, Ramp, Rules, Port, biarc_ramp, lay_bus
-from kbtb.autorouter.geom import (
+from kbtb.mk4_router.autorouter.bus import Bus, Keepin, Port, Ramp, RoutingResult, Rules, biarc_ramp, lay_bus
+from kbtb.mk4_router.autorouter.geom import (
     Path,
     Piece,
     Prim,
@@ -35,9 +33,10 @@ from kbtb.autorouter.geom import (
     tangent_at,
     to_routed,
 )
-from kbtb.autorouter.ir import Obstacle, Point2D, RoutedPoly, RoutedSegment, Ribbon
-from kbtb.autorouter.stubs import s_profile
-from kbtb.autorouter.router import make_teardrop_poly, visibility_path
+from kbtb.mk4_router.autorouter.ir import Obstacle, Point2D, Ribbon, RoutedPoly, RoutedSegment
+from kbtb.mk4_router.autorouter.router import visibility_path
+from kbtb.mk4_router.autorouter.stubs import s_profile
+from kbtb.teardrop import make_teardrop_poly
 
 
 def route_ribbon(
@@ -186,7 +185,9 @@ class _Steps:
             k = max(12, int((b - a) / 0.75))
             for i in range(k):
                 u0, u1 = a + (b - a) * i / k, a + (b - a) * (i + 1) / k
-                out.append(arc_through(self.point(j, u0, joins), self.point(j, (u0 + u1) / 2, joins), self.point(j, u1, joins)))
+                out.append(
+                    arc_through(self.point(j, u0, joins), self.point(j, (u0 + u1) / 2, joins), self.point(j, u1, joins))
+                )
         return out
 
 
@@ -212,7 +213,13 @@ def _lay_hugging(
     def station(q: Point2D) -> float:
         s = top.project(q)
         lo, hi = max(0.0, s - 0.3), min(top.length, s + 0.3)
-        best = min((hypot(top.point(lo + (hi - lo) * i / 60)[0] - q[0], top.point(lo + (hi - lo) * i / 60)[1] - q[1]), lo + (hi - lo) * i / 60) for i in range(61))
+        best = min(
+            (
+                hypot(top.point(lo + (hi - lo) * i / 60)[0] - q[0], top.point(lo + (hi - lo) * i / 60)[1] - q[1]),
+                lo + (hi - lo) * i / 60,
+            )
+            for i in range(61)
+        )
         return best[1]
 
     for k, src in enumerate(rb.sources):
@@ -227,7 +234,9 @@ def _lay_hugging(
                     o
                     for j in range(k)
                     for o in copper_obstacles(
-                        at_width(steps.lane(j, js, joins[j], min(centre.length, s + 1.0)), rb.width), rb.sources[j].net, rb.layer
+                        at_width(steps.lane(j, js, joins[j], min(centre.length, s + 1.0)), rb.width),
+                        rb.sources[j].net,
+                        rb.layer,
                     )
                 ]
             return cache[key]
@@ -267,4 +276,3 @@ def _lay_hugging(
         end = lane[-1][0]
         res.ends.append(Port(src.net, point_at(end, length(end)), tangent_at(end, length(end)), rb.layer, rb.width))
     return res
-

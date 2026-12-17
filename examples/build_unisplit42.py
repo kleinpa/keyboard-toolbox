@@ -1,4 +1,6 @@
-import sys
+"""unisplit42: a 42-key unibody split on Cherry MX switches, with an RP2040."""
+
+from absl import app, flags
 
 from kbtb.keyboard import save_keyboard
 from kbtb.keyboard_pb2 import Keyboard
@@ -14,8 +16,12 @@ from kbtb.layout import (
 from kbtb.matrix import optimize_matrix_pins
 from kbtb.outline import generate_outline_tight
 
+FLAGS = flags.FLAGS
+flags.DEFINE_string("output", None, "Output path.")
 
-def main():
+
+def main(argv):
+    del argv
     kb = Keyboard(
         name="unisplit42",
         info_text="unisplit42\npeterklein.dev",
@@ -66,12 +72,10 @@ def main():
         outline_convex=1.5,
     )
 
-    kb.connector_pose.CopyFrom(
-        pose_closest_point(outline, between_pose(kb.keys[5].pose, kb.keys[6].pose))
-    )
+    kb.connector_pose.CopyFrom(pose_closest_point(outline, between_pose(kb.keys[5].pose, kb.keys[6].pose)))
     kb.controller_pose.CopyFrom(between_pose(kb.keys[17].pose, kb.keys[18].pose))
 
-    # Logical 4x12 matrix topology, then Stage 0 angular GPIO pin co-optimization around RP2040
+    # A 4x12 matrix; optimize_matrix_pins then picks the controller pins behind it.
     for i, key in enumerate(kb.keys):
         key.controller_pin_low = i // 12
         key.controller_pin_high = 4 + (i % 12) + (3 if i // 12 == 3 else 0)
@@ -92,8 +96,8 @@ def main():
     kb.qmk.layout = "split_3x6_3"
     kb.qmk.layout_sequence[:] = list(range(42))
 
-    save_keyboard(kb, sys.argv[1], format="json")
+    save_keyboard(kb, FLAGS.output, format="json")
 
 
 if __name__ == "__main__":
-    main()
+    app.run(main)
