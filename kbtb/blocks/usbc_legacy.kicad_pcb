@@ -149,6 +149,20 @@
 				(justify mirror)
 			)
 		)
+		(property "JLCPCB Position Offset" "0,5.08"
+			(at 0 0 0)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "143c5b31-ba43-5480-9ec9-fba43686ec9c")
+			(effects
+				(font
+					(size 1 1)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
 		(clearance 0.15)
 		(attr smd)
 		(duplicate_pad_numbers_are_jumpers no)
@@ -571,6 +585,20 @@
 			(layer "B.Fab")
 			(hide yes)
 			(uuid "3c1f0b0e-7a52-4d0c-9d7e-2b6f4e8a5c31")
+			(effects
+				(font
+					(size 1 1)
+					(thickness 0.15)
+				)
+				(justify mirror)
+			)
+		)
+		(property "JLCPCB Rotation Offset" "270"
+			(at 0 0 90)
+			(unlocked yes)
+			(layer "B.Fab")
+			(hide yes)
+			(uuid "3f415564-4bd9-544f-a3be-935f72f71575")
 			(effects
 				(font
 					(size 1 1)
