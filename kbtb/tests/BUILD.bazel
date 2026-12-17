@@ -117,6 +117,7 @@ py_test(
         "//kbtb:keyboard_lib",
         "//kbtb:keyboard_pcb_lib",
         requirement("sexpdata"),
+        requirement("shapely"),
     ],
 )
 

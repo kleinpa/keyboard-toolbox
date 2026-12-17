@@ -6,6 +6,7 @@ import unittest
 import zipfile
 
 import sexpdata
+import shapely.geometry
 
 from kbtb.keyboard import load_keyboard
 from kbtb.kicad.read import footprint_pads
@@ -26,6 +27,14 @@ class KeyboardToolboxArtifactsTest(unittest.TestCase):
         ends = [tuple(tuple(f[1:3]) for f in e if isinstance(f, list) and str(f[0]) in ("start", "end")) for e in edges]
         self.assertEqual(len(ends), 4)
         self.assertTrue(all(a != b for a, b in ends))
+
+    def test_bare_boards_are_poured_on_both_sides(self):
+        from kbtb.kicad import polygon_to_kicad_file
+
+        tree = sexpdata.loads(polygon_to_kicad_file(shapely.geometry.box(0, 0, 40, 30)).decode("utf-8"))
+        zones = [it for it in tree[1:] if isinstance(it, list) and it and str(it[0]) == "zone"]
+        self.assertEqual(len(zones), 1)
+        self.assertIn(["F.Cu", "B.Cu"], [f[1:] for f in zones[0][1:] if str(f[0]) == "layers"])
 
     def _rloc(self, relpath: str) -> str:
         srcdir = os.environ.get("TEST_SRCDIR", "")

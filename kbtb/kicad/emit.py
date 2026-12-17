@@ -280,8 +280,8 @@ class PcbCircle(NamedTuple):
 
 
 def polygon_to_kicad_file(geom) -> bytes:
-    """Build a KiCad PCB file containing an empty FR4 board with the provided shape."""
-    return Board(shapely.affinity.scale(geom, yfact=-1, origin=(0, 0)), fill_name=None).to_bytes()
+    """A bare board in the shape `geom`, with a pour on both sides to stiffen it."""
+    return Board(shapely.affinity.scale(geom, yfact=-1, origin=(0, 0))).to_bytes()
 
 
 class PcbTrace(NamedTuple):
