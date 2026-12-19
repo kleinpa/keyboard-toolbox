@@ -41,17 +41,17 @@ def capacitor_0603(
     )
 
 
-def standoff_m2_4mm(pose: PcbPosition):
-    """A soldered M2 standoff, 4 mm tall. Its one pin is the metal body."""
+def standoff_m2_3_5mm(pose: PcbPosition):
+    """A soldered M2 standoff, 3.5 mm tall. Its one pin is the metal body."""
     return PcbComponent(
-        "keyboard_toolbox/kbtb/kicad_modules:Standoff_M2_D4.35mm_H4mm_SMT",
+        "keyboard_toolbox/kbtb/kicad_modules:Standoff_M2_D4.35mm_H3.5mm_SMT",
         "H",
         pose=pose,
-        value="M2x4mm standoff SMTWE2040MTJ",
+        value="M2x3.5mm standoff SMTWE2035MTJ",
         reference_visible=False,
         value_visible=False,
         pins=["body"],
-        lcsc="C2928181",
+        lcsc="C2928180",
     )
 
 

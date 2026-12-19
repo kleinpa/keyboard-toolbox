@@ -1,11 +1,11 @@
-(footprint "Standoff_M2_D4.35mm_H4mm_SMT"
+(footprint "Standoff_M2_D4.35mm_H3.5mm_SMT"
 	(version 20241229)
 	(generator "keyboard_toolbox")
 	(layer "F.Cu")
-	(descr "M2 x 4 mm surface-mount threaded standoff, 4.35 mm body, 2.8 x 1.4 mm locating boss (Sinhoo SMTWE2040MTJ, after Wuerth 9774040243). The hole is plated, so solder grips the boss as well as the body. Its ring on the far side is masked, so a switch can sit flat over it.")
+	(descr "M2 x 3.5 mm surface-mount threaded standoff, 4.35 mm body, 2.8 x 1.4 mm locating boss (Sinhoo SMTWE2035MTJ, after the Wuerth 9774 series). The hole is plated, so solder grips the boss as well as the body. Its ring on the far side is masked, so a switch can sit flat over it.")
 	(tags "mounting standoff M2")
 	(property "Reference" "REF**" (at 0 -3.6 0) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))
-	(property "Value" "Standoff_M2_D4.35mm_H4mm_SMT" (at 0 3.6 0) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))))
+	(property "Value" "Standoff_M2_D4.35mm_H3.5mm_SMT" (at 0 3.6 0) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))))
 	(attr smd)
 	(fp_circle (center 0 0) (end 2.175 0) (stroke (width 0.1) (type solid)) (fill no) (layer "F.Fab"))
 	(fp_circle (center 0 0) (end 2.9 0) (stroke (width 0.05) (type solid)) (fill no) (layer "F.CrtYd"))

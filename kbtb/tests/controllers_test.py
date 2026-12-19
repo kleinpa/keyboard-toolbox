@@ -52,7 +52,7 @@ class MountingTest(unittest.TestCase):
         kb.hole_positions.add(x=0, y=40)
         self.assertEqual(generate_kicad_pcb_file(kb).decode().count("(gr_circle"), 1)
 
-        kb.mounting_hardware = Keyboard.MOUNTING_SMT_STANDOFF_M2_4MM
+        kb.mounting_hardware = Keyboard.MOUNTING_SMT_STANDOFF_M2_3_5MM
         board = generate_kicad_pcb_file(kb).decode()
         self.assertEqual(board.count("(gr_circle"), 0)
         (standoff,) = [line for line in board.splitlines() if "Standoff_M2" in line]

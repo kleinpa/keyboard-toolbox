@@ -48,8 +48,7 @@ WALL_MARGIN = 1.2
 WALL_THICKNESS = 3.0
 CAVITY_HEIGHT = 7.5
 STANDOFF_DIAMETER = 5.2
-STANDOFF_HEIGHT = 3.5
-SOLDERED_STANDOFF_HEIGHT = 4.0
+STANDOFF_HEIGHT = 3.5  # as are the soldered ones
 PCB_THICKNESS = 1.6
 PCB_TO_PLATE = 3.5
 
@@ -141,8 +140,7 @@ def build_tray_case_part(kb: Keyboard) -> Part:
     standoff_d = ci.standoff_diameter or STANDOFF_DIAMETER
     hole_d = kb.hole_diameter if kb.hole_diameter > 0 else 2.2
 
-    soldered = kb.mounting_hardware == Keyboard.MOUNTING_SMT_STANDOFF_M2_4MM
-    standoff_h = SOLDERED_STANDOFF_HEIGHT if soldered else STANDOFF_HEIGHT
+    soldered = kb.mounting_hardware == Keyboard.MOUNTING_SMT_STANDOFF_M2_3_5MM
 
     pts = _outline_points(kb)
     outer_sk = _make_offset_outline_sketch(pts, wall_margin + wall_t)
@@ -191,7 +189,7 @@ def build_tray_case_part(kb: Keyboard) -> Part:
                 nx, ny = -nx, -ny
             cut_x = usb_pose.x + nx * (wall_margin + wall_t / 2.0)
             cut_y = usb_pose.y + ny * (wall_margin + wall_t / 2.0)
-            usb_z = bottom_t + standoff_h + PCB_THICKNESS
+            usb_z = bottom_t + STANDOFF_HEIGHT + PCB_THICKNESS
             with Locations(Location((cut_x, cut_y, usb_z), (0, 0, usb_pose.r))):
                 Box(
                     12.0,

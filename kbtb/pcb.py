@@ -7,7 +7,7 @@ from kbtb.controllers import controller_items
 from kbtb.keyboard_pb2 import Keyboard
 from kbtb.kicad import Board, PcbCircle, PcbPosition, PcbSection, PcbText
 from kbtb.mk4_router.board import route_keyboard
-from kbtb.parts import standoff_m2_4mm
+from kbtb.parts import standoff_m2_3_5mm
 from kbtb.switches import switch_profile
 
 
@@ -16,7 +16,7 @@ def generate_kicad_pcb_file(kb: Keyboard) -> bytes:
     frame = board_frame(kb)
     outline = shapely.geometry.Polygon([frame.xy(p.x, p.y) for p in kb.outline_polygon])
     mounts = [frame.xy(h.x, h.y) for h in kb.hole_positions]
-    standoffs = kb.mounting_hardware == Keyboard.MOUNTING_SMT_STANDOFF_M2_4MM
+    standoffs = kb.mounting_hardware == Keyboard.MOUNTING_SMT_STANDOFF_M2_3_5MM
     holes = [] if standoffs else [PcbCircle(*xy, kb.hole_diameter) for xy in mounts if kb.hole_diameter > 0]
 
     matrix = {f"matrix-{pin}" for k in kb.keys for pin in (k.controller_pin_low, k.controller_pin_high)}
@@ -34,7 +34,7 @@ def generate_kicad_pcb_file(kb: Keyboard) -> bytes:
 
     if standoffs:
         for xy in mounts:
-            section = section.add(standoff_m2_4mm(PcbPosition(*xy, flip=True)), {"body": "ground"})
+            section = section.add(standoff_m2_3_5mm(PcbPosition(*xy, flip=True)), {"body": "ground"})
 
     components = [route_keyboard(kb, section, outline, holes, cells)]
     if kb.info_text:

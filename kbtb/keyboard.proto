@@ -107,9 +107,9 @@ message Keyboard {
   enum MountingHardware {
     MOUNTING_NONE = 0;  // plain holes through the PCB
 
-    // M2 threaded standoffs, 4 mm tall, soldered to the PCB's underside by PCBA: the bottom
+    // M2 threaded standoffs, 3.5 mm tall, soldered to the PCB's underside by PCBA: the bottom
     // plate screws onto them through its `hole_diameter` holes.
-    MOUNTING_SMT_STANDOFF_M2_4MM = 1;
+    MOUNTING_SMT_STANDOFF_M2_3_5MM = 1;
   }
   MountingHardware mounting_hardware = 20;
 
